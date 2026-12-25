@@ -5,6 +5,7 @@ import {
   ActiveReview,
   type ActiveReviewCardAction,
   type ActiveReviewCardFront,
+  type ActiveReviewLiveAnnouncement,
   type ActiveReviewRatingPreviews,
   type ActiveReviewRevealState,
   type ActiveReviewStatus,
@@ -469,8 +470,7 @@ export function ClozeRevealFocus() {
             : null
         }
         undoStack={[]}
-        liveAnnouncement={revealed ? "Answer revealed." : null}
-        liveAnnouncementKey={revealed ? 1 : null}
+        liveAnnouncement={revealed ? { id: 1, message: "Answer revealed." } : null}
         onExit={() => {}}
         onReveal={() => setRevealed(true)}
         onRate={() => {}}
@@ -633,10 +633,7 @@ export function RepeatedUndoLiveRegion() {
     { id: "u-1", label: "Undo rating (Good)" },
     { id: "u-2", label: "Undo rating (Good)" },
   ]);
-  const [announcement, setAnnouncement] = useState<{
-    readonly id: number;
-    readonly message: string;
-  } | null>(null);
+  const [announcement, setAnnouncement] = useState<ActiveReviewLiveAnnouncement | null>(null);
 
   return (
     <ThemeProvider>
@@ -656,8 +653,7 @@ export function RepeatedUndoLiveRegion() {
         nextWaitingLearningDueAt={null}
         waitingLearningCount={0}
         undoStack={undoStack}
-        liveAnnouncement={announcement?.message ?? null}
-        liveAnnouncementKey={announcement?.id ?? null}
+        liveAnnouncement={announcement}
         onExit={() => {}}
         onReveal={() => {}}
         onRate={() => {}}
@@ -665,7 +661,7 @@ export function RepeatedUndoLiveRegion() {
         onUndo={() => {
           setUndoStack((prev) => prev.slice(0, -1));
           setAnnouncement((prev) => ({
-            id: (prev?.id ?? 0) + 1,
+            id: (typeof prev?.id === "number" ? prev.id : 0) + 1,
             message: "Good rating undone.",
           }));
         }}
@@ -804,10 +800,7 @@ export function HintThenClearAnnouncementLiveRegion() {
   const [revealed, setRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [undoStack, setUndoStack] = useState<readonly ActiveReviewUndoSummary[]>([]);
-  const [announcement, setAnnouncement] = useState<{
-    readonly id: number;
-    readonly message: string;
-  } | null>(null);
+  const [announcement, setAnnouncement] = useState<ActiveReviewLiveAnnouncement | null>(null);
 
   const items: ReadonlyArray<{
     readonly card: ActiveReviewCardFront;
@@ -834,10 +827,11 @@ export function HintThenClearAnnouncementLiveRegion() {
         cardId: "card-hint-clear-2",
         noteId: "note-hint-clear-2",
         homeDeckPath: "Astronomy",
-        noteTypeName: "Basic",
+        noteTypeName: "Basic With Hint",
         templateName: "Card 1",
         seed: "card-hint-clear-2:0",
-        frontHtml: "<div>Red planet</div>",
+        frontHtml:
+          '<div>Red planet</div><span class="openstudy-hint" data-openstudy-hint><button type="button" class="hint" data-openstudy-hint-toggle aria-expanded="false">Hint 1</button><span class="openstudy-hint-content" data-openstudy-hint-content hidden>Roman god of war</span></span>',
         css: "",
         hasTypeIn: false,
         maxAnswerSeconds: 60,
@@ -848,12 +842,11 @@ export function HintThenClearAnnouncementLiveRegion() {
 
   const active = items[index] ?? null;
 
-  const clearAnnouncement = () => {
-    setAnnouncement((prev) => (prev ? { id: prev.id, message: "" } : { id: 0, message: "" }));
-  };
-
   const announce = (message: string) => {
-    setAnnouncement((prev) => ({ id: (prev?.id ?? 0) + 1, message }));
+    setAnnouncement((prev) => ({
+      id: (typeof prev?.id === "number" ? prev.id : 0) + 1,
+      message,
+    }));
   };
 
   return (
@@ -886,11 +879,9 @@ export function HintThenClearAnnouncementLiveRegion() {
             : null
         }
         undoStack={undoStack}
-        liveAnnouncement={announcement?.message ?? null}
-        liveAnnouncementKey={announcement?.id ?? null}
+        liveAnnouncement={announcement}
         onExit={() => {}}
         onReveal={async () => {
-          clearAnnouncement();
           setBusy(true);
           await new Promise((resolve) => setTimeout(resolve, 25));
           setRevealed(true);
@@ -898,7 +889,6 @@ export function HintThenClearAnnouncementLiveRegion() {
           setBusy(false);
         }}
         onRate={async () => {
-          clearAnnouncement();
           setBusy(true);
           await new Promise((resolve) => setTimeout(resolve, 25));
           setUndoStack((prev) => [
@@ -913,7 +903,6 @@ export function HintThenClearAnnouncementLiveRegion() {
         onStudyEarly={() => {}}
         onCardAction={() => {}}
         onUndo={async () => {
-          clearAnnouncement();
           setBusy(true);
           await new Promise((resolve) => setTimeout(resolve, 25));
           setUndoStack((prev) => prev.slice(0, -1));

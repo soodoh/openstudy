@@ -508,7 +508,7 @@ test.describe("ActiveReview & CardInfoDialog browser stories", () => {
     await expect(iframe).toHaveAttribute("data-frame-focused", "false");
   });
 
-  test("does not re-insert stale hint text into study-live-status on later reveals, ratings, or undo", async ({
+  test("arbitrates host and internal live-region announcements without shadowing hints after host updates or resurfacing stale hints on Undo", async ({
     mount,
     page,
   }) => {
@@ -523,30 +523,39 @@ test.describe("ActiveReview & CardInfoDialog browser stories", () => {
     await liveStatus.evaluate((el) => {
       const state = window as unknown as { __liveAnnouncements?: string[] };
       state.__liveAnnouncements = [];
-      const observer = new MutationObserver(() => {
-        const text = el.textContent?.trim() ?? "";
-        if (text) {
-          state.__liveAnnouncements?.push(text);
+      const observer = new MutationObserver((records) => {
+        for (const record of records) {
+          if (record.addedNodes.length > 0) {
+            const text = el.textContent?.trim() ?? "";
+            if (text) {
+              state.__liveAnnouncements?.push(text);
+            }
+          }
         }
       });
       observer.observe(el, { childList: true, subtree: true, characterData: true });
     });
 
-    // Reveal Hint 1 on Card 1
+    // Card 1: reveal Hint 1 -> internal announcement
     await page.keyboard.press("h");
     await expect(liveStatus).toHaveText("Revealed Hint 1.");
 
-    // Reveal Card 1 (clears announcement while in flight, then announces reveal)
+    // Card 1: reveal Back -> host announcement
     await page.keyboard.press("Space");
     await expect(iframe).toHaveAttribute("title", "Card back");
     await expect(liveStatus).toHaveText("Answer revealed.");
 
-    // Rate Card 1 Good -> advances to Card 2 (no hint)
+    // Card 1: rate Good -> host announcement and advance to Card 2
     await page.keyboard.press("3");
     await expect(frame.locator("#qa")).toContainText("Red planet");
     await expect(liveStatus).toHaveText("Rated Good. Next interval: 10m.");
 
-    // Reveal Card 2 and Undo -> hint text must never reappear
+    // Card 2: reveal Hint 1 AFTER prior host announcements -> must not be shadowed
+    await page.keyboard.press("h");
+    await expect(frame.locator("[data-openstudy-hint-content]")).toBeVisible();
+    await expect(liveStatus).toHaveText("Revealed Hint 1.");
+
+    // Card 2: reveal Back and Undo -> stale hint text must never resurface
     await page.keyboard.press("Space");
     await expect(iframe).toHaveAttribute("title", "Card back");
     await expect(liveStatus).toHaveText("Answer revealed.");
@@ -558,6 +567,13 @@ test.describe("ActiveReview & CardInfoDialog browser stories", () => {
     const announcements = await page.evaluate(
       () => (window as unknown as { __liveAnnouncements?: string[] }).__liveAnnouncements ?? [],
     );
-    expect(announcements.filter((entry) => entry.includes("Hint 1"))).toEqual(["Revealed Hint 1."]);
+    expect(announcements).toEqual([
+      "Revealed Hint 1.",
+      "Answer revealed.",
+      "Rated Good. Next interval: 10m.",
+      "Revealed Hint 1.",
+      "Answer revealed.",
+      "Good rating undone.",
+    ]);
   });
 });

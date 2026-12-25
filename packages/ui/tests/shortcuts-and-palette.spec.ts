@@ -107,6 +107,68 @@ test.describe("Central Shortcut Registry, Cheat Sheet, Command Palette & WCAG 2.
     await expect(page.getByTestId("shortcut-cheat-sheet-dialog")).toBeVisible();
   });
 
+  test("restores silent reading focus after closing global ? and Cmd/Ctrl+K dialogs on Front and Back, and announces H hints after host announcements", async ({
+    mount,
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    const component = await mount("components/shortcuts-and-palette/StudyShellNonMac");
+    const iframe = component.locator("iframe");
+    const frame = component.frameLocator("iframe");
+    const liveStatus = component.getByTestId("study-live-status");
+    const cheatSheet = page.getByTestId("shortcut-cheat-sheet-dialog");
+    const palette = page.getByTestId("command-palette-dialog");
+
+    const expectSilentReadingFocus = async (targetId: string) => {
+      await expect
+        .poll(async () => page.evaluate(() => document.activeElement?.tagName === "IFRAME"))
+        .toBe(true);
+      await expect
+        .poll(async () => frame.locator("body").evaluate(() => document.activeElement?.id))
+        .toBe(targetId);
+      await expect(iframe).toHaveAttribute("data-frame-focused", "false");
+    };
+
+    const openAndDismissRestoresFocus = async (
+      shortcut: string,
+      dialog: ReturnType<typeof page.getByTestId>,
+      targetId: string,
+    ) => {
+      await page.keyboard.press(shortcut);
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await expectSilentReadingFocus(targetId);
+    };
+
+    await expect(iframe).toHaveAttribute("title", "Card front");
+    await expectSilentReadingFocus("qa");
+
+    // Front: opening and closing ? Cheat Sheet and Cmd/Ctrl+K Command Palette restores silent reading focus
+    await openAndDismissRestoresFocus("?", cheatSheet, "qa");
+    await openAndDismissRestoresFocus("Control+k", palette, "qa");
+
+    // Reveal Back -> silent reading focus lands on #card-answer and host announces reveal
+    await page.keyboard.press("Space");
+    await expect(iframe).toHaveAttribute("title", "Card back");
+    await expect(liveStatus).toHaveText("Answer revealed.");
+    await expectSilentReadingFocus("card-answer");
+
+    // Back: opening and closing ? Cheat Sheet and Cmd/Ctrl+K Command Palette restores silent reading focus
+    await openAndDismissRestoresFocus("?", cheatSheet, "card-answer");
+    await openAndDismissRestoresFocus("Control+k", palette, "card-answer");
+
+    // Rate Good (host announcement) -> pressing H on Front still announces the revealed hint
+    await page.keyboard.press("3");
+    await expect(iframe).toHaveAttribute("title", "Card front");
+    await expect(liveStatus).toHaveText("Rated 3. Next interval: 10m.");
+    await expectSilentReadingFocus("qa");
+
+    await page.keyboard.press("h");
+    await expect(frame.locator("[data-openstudy-hint-content]").nth(0)).toBeVisible();
+    await expect(liveStatus).toHaveText("Revealed Hint 1. 1 hint remaining.");
+  });
+
   test("forwards H (sequential hint reveal), Cmd/Ctrl+K Command Palette, Set Due Date, Reset Card, and g-chords from inside the opaque card iframe", async ({
     mount,
     page,

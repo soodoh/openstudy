@@ -1,8 +1,4 @@
-import {
-  containsMathJax,
-  OPENSTUDY_MEDIA_SCHEME,
-  rewriteMediaAssetUris,
-} from "@openstudy/card-runtime";
+import { containsMathJax } from "@openstudy/card-runtime";
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import {
   buildCardSandboxCsp,
@@ -12,11 +8,20 @@ import {
   type CardSandboxHostMessage,
   type CardSandboxMediaBlobs,
   type CardSandboxThemeTokens,
-  DEFAULT_DARK_CARD_THEME_TOKENS,
-  DEFAULT_LIGHT_CARD_THEME_TOKENS,
-  OPENSTUDY_CARD_THEME_TOKENS,
   validateExternalHref,
 } from "../lib/card-sandbox";
+import {
+  buildMediaUrlReplacements,
+  cancelAnimationFrameRef,
+  canDelegateReadingFocus,
+  clampHeight,
+  generateSandboxNonce,
+  hasTransientUserActivation,
+  readHostTheme,
+  rewriteWithMediaUrls,
+  scrollHostToAnswerAnchor,
+} from "../lib/card-stage-host";
+import { subscribeModalStackEmpty } from "../lib/focus-trap";
 import { useFrameFocused } from "../lib/frame-focus";
 import { loadMathJaxBundleBlob } from "../lib/mathjax";
 import type { ResolvedTheme } from "../lib/theme";
@@ -75,13 +80,6 @@ export interface CardStageHandle {
   toggleIoMasks(): void;
   revealNextHint(): void;
   scrollTypeInputIntoView(): void;
-  focusReadingTarget(): void;
-}
-
-export interface CardStageBackRenderedEvent {
-  readonly height: number;
-  readonly hasAnswerAnchor: boolean;
-  readonly answerOffsetTop: number | null;
 }
 
 export interface CardStageProps {
@@ -159,9 +157,13 @@ export interface CardStageProps {
    * Optional maximum iframe height in pixels (enables scrolling inside the iframe).
    */
   readonly maxHeight?: number;
+  /**
+   * Top offset in pixels (or dynamic getter) below which host scrolling aligns `#answer`
+   * after Back renders when `maxHeight` is unset. Omit to disable host scrolling.
+   */
+  readonly answerScrollOffsetTop?: number | (() => number);
   readonly className?: string;
   readonly onHeightChange?: (height: number) => void;
-  readonly onBackRendered?: (event: CardStageBackRenderedEvent) => void;
   readonly onTypeInputChange?: (value: string) => void;
   readonly onTypeSubmit?: (value: string) => void;
   readonly onExternalLink?: (event: CardStageExternalLinkEvent) => void;
@@ -172,115 +174,6 @@ export interface CardStageProps {
   readonly onMediaError?: (event: CardStageMediaErrorEvent) => void;
   readonly onIoInteractionChange?: (event: CardStageIoInteractionEvent) => void;
   readonly onSwipeGesture?: (event: CardStageSwipeGestureEvent) => void;
-}
-
-function generateSandboxNonce(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
-    const bytes = new Uint8Array(16);
-    crypto.getRandomValues(bytes);
-    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  }
-  return `nonce-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
-}
-
-function readHostTheme(explicitTheme?: ResolvedTheme): {
-  resolvedTheme: ResolvedTheme;
-  themeTokens: CardSandboxThemeTokens;
-} {
-  if (typeof document === "undefined" || typeof window === "undefined") {
-    const resolved = explicitTheme ?? "light";
-    return {
-      resolvedTheme: resolved,
-      themeTokens:
-        resolved === "dark" ? DEFAULT_DARK_CARD_THEME_TOKENS : DEFAULT_LIGHT_CARD_THEME_TOKENS,
-    };
-  }
-
-  const root = document.documentElement;
-  const hostTheme: ResolvedTheme =
-    root.dataset.resolvedTheme === "dark" || root.classList.contains("dark") ? "dark" : "light";
-  const resolvedTheme: ResolvedTheme = explicitTheme ?? hostTheme;
-
-  // If the caller explicitly overrides Light/Dark opposite to the host document theme
-  // (e.g. Note Type Editor live preview toggle), apply the canonical palette for that theme
-  // instead of leaking the host document's opposite-mode CSS custom properties.
-  if (explicitTheme && explicitTheme !== hostTheme) {
-    return {
-      resolvedTheme,
-      themeTokens:
-        resolvedTheme === "dark" ? DEFAULT_DARK_CARD_THEME_TOKENS : DEFAULT_LIGHT_CARD_THEME_TOKENS,
-    };
-  }
-
-  const computed = window.getComputedStyle(root);
-  const tokens: Record<string, string> = {};
-  for (const token of OPENSTUDY_CARD_THEME_TOKENS) {
-    const val = computed.getPropertyValue(token).trim();
-    if (val) {
-      tokens[token] = val;
-    }
-  }
-
-  return { resolvedTheme, themeTokens: tokens };
-}
-
-/**
- * A click inside the Card frame activates every ancestor document, so the host can tell a
- * User's click from a message a Card script sent on its own. Browsers without the User
- * Activation API fall back to their popup blocker.
- */
-function hasTransientUserActivation(): boolean {
-  return navigator.userActivation?.isActive ?? true;
-}
-
-/**
- * Opaque-origin `srcdoc` iframes cannot take focus on their own in Chromium
- * (`focus-without-user-activation` Permissions Policy). Before the host delegates focus,
- * ensure no modal dialog is open so a late handshake never steals focus from it.
- */
-function canDelegateReadingFocus(iframe: HTMLIFrameElement | null): boolean {
-  if (!iframe || typeof document === "undefined") {
-    return false;
-  }
-  return !document.querySelector('[role="dialog"], [role="alertdialog"]');
-}
-
-function clampHeight(height: number, minHeight: number, maxHeight?: number): number {
-  const withMin = Math.max(minHeight, height);
-  return maxHeight !== undefined ? Math.min(maxHeight, withMin) : withMin;
-}
-
-function rewriteWithMediaUrls(
-  content: string,
-  mediaUrls: Readonly<Record<string, string>> | undefined,
-): string {
-  if (!mediaUrls || !content.includes(OPENSTUDY_MEDIA_SCHEME)) {
-    return content;
-  }
-  return rewriteMediaAssetUris(content, (id) => mediaUrls[id] ?? null);
-}
-
-function buildMediaUrlReplacements(
-  previous: Readonly<Record<string, string>>,
-  next: Readonly<Record<string, string>> | undefined,
-): Array<readonly [string, string]> {
-  if (!next) {
-    return [];
-  }
-  const replacements: Array<readonly [string, string]> = [];
-  for (const [assetId, nextUrl] of Object.entries(next)) {
-    if (!nextUrl) {
-      continue;
-    }
-    const prevUrl = previous[assetId] ?? `${OPENSTUDY_MEDIA_SCHEME}${assetId}`;
-    if (prevUrl !== nextUrl) {
-      replacements.push([prevUrl, nextUrl]);
-    }
-  }
-  return replacements;
 }
 
 const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey">>(
@@ -302,9 +195,9 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       swipeGesturesEnabled = false,
       minHeight = 140,
       maxHeight,
+      answerScrollOffsetTop,
       className,
       onHeightChange,
-      onBackRendered,
       onTypeInputChange,
       onTypeSubmit,
       onExternalLink,
@@ -324,8 +217,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
     const [portReady, setPortReady] = useState(false);
     const [readingFocusActive, setReadingFocusActive] = useState(false);
     const [contentHeight, setContentHeight] = useState<number>(minHeight);
-    const [pendingBackRendered, setPendingBackRendered] =
-      useState<CardStageBackRenderedEvent | null>(null);
+    const answerScrollRafRef = useRef<number | null>(null);
 
     useImperativeHandle(
       ref,
@@ -352,16 +244,6 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
             return;
           }
           const msg: CardSandboxHostMessage = { type: "scrollTypeInputIntoView" };
-          port.postMessage(msg);
-        },
-        focusReadingTarget() {
-          const port = portRef.current;
-          const iframe = iframeRef.current;
-          if (!port || !iframe?.isConnected || !canDelegateReadingFocus(iframe)) {
-            return;
-          }
-          iframe.focus({ preventScroll: true });
-          const msg: CardSandboxHostMessage = { type: "focusReadingTarget" };
           port.postMessage(msg);
         },
       }),
@@ -411,8 +293,10 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       autoFocusFront,
       focusAnswerOnReveal,
       swipeGesturesEnabled,
+      minHeight,
+      maxHeight,
+      answerScrollOffsetTop,
       onHeightChange,
-      onBackRendered,
       onTypeInputChange,
       onTypeSubmit,
       onExternalLink,
@@ -437,8 +321,10 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       autoFocusFront,
       focusAnswerOnReveal,
       swipeGesturesEnabled,
+      minHeight,
+      maxHeight,
+      answerScrollOffsetTop,
       onHeightChange,
-      onBackRendered,
       onTypeInputChange,
       onTypeSubmit,
       onExternalLink,
@@ -499,14 +385,43 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
           if (typeof msg.height === "number" && Number.isFinite(msg.height) && msg.height > 0) {
             setContentHeight(msg.height);
             callbacks.onHeightChange?.(msg.height);
+            // Apply the expanded iframe height directly on the DOM node before scheduling host
+            // scroll so document scroll height is never clamped by pre-reveal height and
+            // equal-height Front -> Back transitions still scroll cleanly.
+            if (iframeRef.current) {
+              iframeRef.current.style.height = `${clampHeight(msg.height, callbacks.minHeight, callbacks.maxHeight)}px`;
+            }
           }
-          // Defer onBackRendered until after React commits the expanded iframe height so host
-          // scrolling toward #answer is never clamped by pre-reveal document height.
-          setPendingBackRendered({
-            height: msg.height,
-            hasAnswerAnchor: msg.hasAnswerAnchor,
-            answerOffsetTop: msg.answerOffsetTop,
-          });
+          if (
+            callbacks.maxHeight === undefined &&
+            callbacks.answerScrollOffsetTop !== undefined &&
+            msg.hasAnswerAnchor &&
+            msg.answerOffsetTop !== null &&
+            typeof window !== "undefined"
+          ) {
+            cancelAnimationFrameRef(answerScrollRafRef);
+            const answerOffsetTop = msg.answerOffsetTop;
+            answerScrollRafRef.current = window.requestAnimationFrame(() => {
+              answerScrollRafRef.current = null;
+              const iframe = iframeRef.current;
+              const current = latestPropsRef.current;
+              if (
+                closed ||
+                !iframe?.isConnected ||
+                current.side !== "back" ||
+                current.maxHeight !== undefined ||
+                current.answerScrollOffsetTop === undefined
+              ) {
+                return;
+              }
+              const rawOffset =
+                typeof current.answerScrollOffsetTop === "function"
+                  ? current.answerScrollOffsetTop()
+                  : current.answerScrollOffsetTop;
+              const scrollOffsetTop = Number.isFinite(rawOffset) ? rawOffset : 0;
+              scrollHostToAnswerAnchor(iframe, answerOffsetTop, scrollOffsetTop);
+            });
+          }
         } else if (msg.type === "typeInput") {
           callbacks.onTypeInputChange?.(msg.value);
         } else if (msg.type === "typeSubmit") {
@@ -620,6 +535,7 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       return () => {
         closed = true;
         pendingInitialFrontFocusRef.current = false;
+        cancelAnimationFrameRef(answerScrollRafRef);
         window.removeEventListener("message", handleWindowMessage);
         if (portRef.current) {
           try {
@@ -635,8 +551,44 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
       };
     }, [nonce]);
 
+    // Restore silent reading focus inside the opaque iframe after all modal dialogs close
+    // without overriding focus restored to a persistent host trigger.
+    useEffect(() => {
+      return subscribeModalStackEmpty(() => {
+        const port = portRef.current;
+        const iframe = iframeRef.current;
+        const current = latestPropsRef.current;
+        const ownsReadingFocus =
+          current.side === "back"
+            ? Boolean(current.focusAnswerOnReveal)
+            : Boolean(current.autoFocusFront) && !current.autoFocusTypeInput;
+        if (
+          !ownsReadingFocus ||
+          !port ||
+          !iframe?.isConnected ||
+          !canDelegateReadingFocus(iframe)
+        ) {
+          return;
+        }
+        const active = document.activeElement;
+        if (
+          !active ||
+          active === document.body ||
+          active === document.documentElement ||
+          active === iframe
+        ) {
+          iframe.focus({ preventScroll: true });
+          const msg: CardSandboxHostMessage = { type: "focusReadingTarget" };
+          port.postMessage(msg);
+        }
+      });
+    }, []);
+
     // Transmit Front updates (e.g. live preview edits) or Back reveal over the established port.
     useEffect(() => {
+      if (side === "front") {
+        cancelAnimationFrameRef(answerScrollRafRef);
+      }
       const port = portRef.current;
       if (!portReady || !port) {
         return;
@@ -845,15 +797,6 @@ const CardStageFrame = forwardRef<CardStageHandle, Omit<CardStageProps, "cardKey
     }, [portReady, explicitTheme]);
 
     const appliedHeight = clampHeight(contentHeight, minHeight, maxHeight);
-
-    useEffect(() => {
-      if (!pendingBackRendered) {
-        return;
-      }
-      const event = pendingBackRendered;
-      setPendingBackRendered(null);
-      latestPropsRef.current.onBackRendered?.(event);
-    }, [pendingBackRendered]);
 
     return (
       <section

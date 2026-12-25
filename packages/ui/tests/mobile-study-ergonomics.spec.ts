@@ -122,6 +122,7 @@ test.describe("Mobile PWA study ergonomics & display preferences stories", () =>
     await expect(preview).toHaveAttribute("data-swipe-will-commit", "false");
     await page.mouse.up();
     await expect(component.getByTestId("story-rated-log")).toHaveText("none");
+    await expect(component.getByTestId("study-live-status")).toHaveText("Swipe cancelled.");
 
     // Swipe Right -> rates Good (3)
     await page.mouse.move(swipeStartX, swipeY);
