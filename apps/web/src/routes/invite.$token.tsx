@@ -163,7 +163,7 @@ function InviteRedemptionPage() {
         </div>
       ) : null}
 
-      <form ref={formRef} onSubmit={handleRedeem} className="space-y-4">
+      <form ref={formRef} method="post" onSubmit={handleRedeem} className="space-y-4">
         <div className="space-y-1.5">
           <label htmlFor="invite-email" className="block text-sm font-medium">
             Invited email

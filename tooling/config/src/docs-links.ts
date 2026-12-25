@@ -23,13 +23,21 @@ function isScanned(file: string): boolean {
   );
 }
 
-/** Tracked `.ts`, `.tsx` and `.md` files (repo-relative, `/`-separated), minus vendored and installed code. */
+/**
+ * Tracked and non-ignored untracked `.ts`, `.tsx` and `.md` files (repo-relative, `/`-separated),
+ * skipping working-tree deletions, vendored skills, and installed code.
+ */
 export function listScannableFiles(root: string): string[] {
-  const result = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: root });
+  const result = Bun.spawnSync(
+    ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+    { cwd: root },
+  );
   if (result.exitCode !== 0) {
     throw new Error(`git ls-files failed in ${root}: ${result.stderr.toString()}`);
   }
-  return result.stdout.toString().split("\0").filter(isScanned);
+  return [...new Set(result.stdout.toString().split("\0"))].filter(
+    (file) => isScanned(file) && existsSync(join(root, file)),
+  );
 }
 
 /**
