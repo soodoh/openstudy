@@ -96,6 +96,7 @@ export {
   type ExecuteCommandOptions,
   executeCollectionCommand,
 } from "./commands";
+export { isRatingAdmitted, ratingDecksAvailable } from "./commands/rating-admission";
 export {
   type ComputeDeckTreeCountsInput,
   computeDeckTreeCounts,
