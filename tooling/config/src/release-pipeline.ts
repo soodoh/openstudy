@@ -60,6 +60,11 @@ export interface RunReleaseOptions {
   readonly registry?: ReleaseRegistryAdapter;
 }
 
+interface SubprocessContext {
+  readonly repoRoot: string;
+  readonly env: Record<string, string | undefined>;
+}
+
 const HEX_SHA_RE = /^[0-9a-f]{7,40}$/i;
 const SEMVER_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
@@ -125,22 +130,31 @@ function validateReleaseVersion(version: string): {
   };
 }
 
-function runGit(
-  repoRoot: string,
-  env: Record<string, string | undefined>,
-  args: readonly string[],
-): string {
-  const proc = Bun.spawnSync(["git", ...args], {
-    cwd: repoRoot,
-    env,
+function runCheckedCommand(ctx: SubprocessContext, cmd: readonly string[], label: string): string {
+  const proc = Bun.spawnSync([...cmd], {
+    cwd: ctx.repoRoot,
+    env: ctx.env,
     stdout: "pipe",
     stderr: "pipe",
   });
   if (proc.exitCode !== 0) {
     const detail = proc.stderr.toString().trim() || proc.stdout.toString().trim();
-    throw new Error(`git ${args.join(" ")} failed: ${detail || `exit ${proc.exitCode}`}`);
+    throw new Error(`${label} failed: ${detail || `exit ${proc.exitCode}`}`);
   }
   return proc.stdout.toString();
+}
+
+function runGit(ctx: SubprocessContext, args: readonly string[]): string {
+  return runCheckedCommand(ctx, ["git", ...args], `git ${args.join(" ")}`);
+}
+
+async function withTempDir<T>(prefix: string, fn: (tempDir: string) => Promise<T>): Promise<T> {
+  const tempDir = await mkdtemp(join(tmpdir(), prefix));
+  try {
+    return await fn(tempDir);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
 }
 
 async function readWebPackageVersion(repoRoot: string): Promise<string> {
@@ -156,71 +170,41 @@ async function readWebPackageVersion(repoRoot: string): Promise<string> {
   return version;
 }
 
-async function checkPendingChangesets(
-  repoRoot: string,
-  scrubbedEnv: Record<string, string | undefined>,
-): Promise<boolean> {
-  const tempDir = await mkdtemp(join(tmpdir(), "openstudy-changeset-status-"));
-  try {
+async function checkPendingChangesets(ctx: SubprocessContext): Promise<boolean> {
+  return withTempDir("openstudy-changeset-status-", async (tempDir) => {
     const statusPath = join(tempDir, "changeset-status.json");
-    const proc = Bun.spawnSync(["bunx", "--bun", "changeset", "status", `--output=${statusPath}`], {
-      cwd: repoRoot,
-      env: scrubbedEnv,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    if (proc.exitCode !== 0) {
-      const detail = proc.stderr.toString().trim() || proc.stdout.toString().trim();
-      throw new Error(`changeset status failed: ${detail || `exit ${proc.exitCode}`}`);
-    }
+    runCheckedCommand(
+      ctx,
+      ["bunx", "--bun", "changeset", "status", `--output=${statusPath}`],
+      "changeset status",
+    );
     const parsed = (await Bun.file(statusPath).json()) as { releases?: unknown };
     if (!Array.isArray(parsed.releases)) {
       throw new Error("changeset status output is missing a releases array.");
     }
     return parsed.releases.length > 0;
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-}
-
-async function runVersionPackages(
-  repoRoot: string,
-  scrubbedEnv: Record<string, string | undefined>,
-): Promise<void> {
-  const proc = Bun.spawnSync(["bun", "run", "version-packages"], {
-    cwd: repoRoot,
-    env: scrubbedEnv,
-    stdout: "pipe",
-    stderr: "pipe",
   });
-  if (proc.exitCode !== 0) {
-    const detail = proc.stderr.toString().trim() || proc.stdout.toString().trim();
-    throw new Error(`bun run version-packages failed: ${detail || `exit ${proc.exitCode}`}`);
-  }
 }
 
-function commitAndPushRelease(
-  repoRoot: string,
-  scrubbedEnv: Record<string, string | undefined>,
-): boolean {
-  const status = runGit(repoRoot, scrubbedEnv, ["status", "--porcelain"]);
+async function runVersionPackages(ctx: SubprocessContext): Promise<void> {
+  runCheckedCommand(ctx, ["bun", "run", "version-packages"], "bun run version-packages");
+}
+
+function commitAndPushRelease(ctx: SubprocessContext): boolean {
+  const status = runGit(ctx, ["status", "--porcelain"]);
   if (!status.trim()) {
     return false;
   }
-  runGit(repoRoot, scrubbedEnv, ["add", "-A"]);
-  runGit(repoRoot, scrubbedEnv, ["commit", "-m", "chore: release"]);
-  runGit(repoRoot, scrubbedEnv, ["push", "origin", "HEAD:main"]);
+  runGit(ctx, ["add", "-A"]);
+  runGit(ctx, ["commit", "-m", "chore: release"]);
+  runGit(ctx, ["push", "origin", "HEAD:main"]);
   return true;
 }
 
-function readPackageVersionAtRef(
-  repoRoot: string,
-  env: Record<string, string | undefined>,
-  ref: string,
-): string | null {
+function readPackageVersionAtRef(ctx: SubprocessContext, ref: string): string | null {
   const proc = Bun.spawnSync(["git", "show", `${ref}:apps/web/package.json`], {
-    cwd: repoRoot,
-    env,
+    cwd: ctx.repoRoot,
+    env: ctx.env,
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -234,12 +218,8 @@ function readPackageVersionAtRef(
 /**
  * Returns the most recent first-parent commit that introduced `version` into `apps/web/package.json`.
  */
-function findVersionCommit(
-  repoRoot: string,
-  env: Record<string, string | undefined>,
-  version: string,
-): string {
-  const stdout = runGit(repoRoot, env, [
+function findVersionCommit(ctx: SubprocessContext, version: string): string {
+  const stdout = runGit(ctx, [
     "log",
     "--first-parent",
     "--format=%H",
@@ -253,19 +233,19 @@ function findVersionCommit(
     .filter(Boolean);
 
   for (const commit of commits) {
-    if (readPackageVersionAtRef(repoRoot, env, commit) !== version) {
+    if (readPackageVersionAtRef(ctx, commit) !== version) {
       continue;
     }
     const parentProc = Bun.spawnSync(["git", "rev-parse", "--verify", "--quiet", `${commit}^1`], {
-      cwd: repoRoot,
-      env,
+      cwd: ctx.repoRoot,
+      env: ctx.env,
       stdout: "pipe",
       stderr: "pipe",
     });
     if (parentProc.exitCode !== 0) {
       return commit;
     }
-    if (readPackageVersionAtRef(repoRoot, env, `${commit}^1`) !== version) {
+    if (readPackageVersionAtRef(ctx, `${commit}^1`) !== version) {
       return commit;
     }
   }
@@ -278,22 +258,10 @@ function findVersionCommit(
 /**
  * Checks whether GitHub Release `v<version>` exists, distinguishing HTTP 404 from API failures.
  */
-function githubReleaseExists({
-  repoRoot,
-  repo,
-  version,
-  token,
-  scrubbedEnv,
-}: {
-  readonly repoRoot: string;
-  readonly repo: string;
-  readonly version: string;
-  readonly token: string;
-  readonly scrubbedEnv: Record<string, string | undefined>;
-}): boolean {
+function githubReleaseExists(ctx: SubprocessContext, repo: string, version: string): boolean {
   const proc = Bun.spawnSync(["gh", "api", `repos/${repo}/releases/tags/v${version}`], {
-    cwd: repoRoot,
-    env: { ...scrubbedEnv, GH_TOKEN: token, GH_REPO: repo },
+    cwd: ctx.repoRoot,
+    env: ctx.env,
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -309,28 +277,25 @@ function githubReleaseExists({
   );
 }
 
-async function createGitHubRelease({
-  repoRoot,
-  repo,
-  token,
-  scrubbedEnv,
-  version,
-  targetSha,
-  notes,
-}: {
-  readonly repoRoot: string;
-  readonly repo: string;
-  readonly token: string;
-  readonly scrubbedEnv: Record<string, string | undefined>;
-  readonly version: string;
-  readonly targetSha: string;
-  readonly notes: string;
-}): Promise<void> {
-  const tempDir = await mkdtemp(join(tmpdir(), "openstudy-release-notes-"));
-  try {
+async function createGitHubRelease(
+  ctx: SubprocessContext,
+  {
+    repo,
+    version,
+    targetSha,
+    notes,
+  }: {
+    readonly repo: string;
+    readonly version: string;
+    readonly targetSha: string;
+    readonly notes: string;
+  },
+): Promise<void> {
+  await withTempDir("openstudy-release-notes-", async (tempDir) => {
     const notesPath = join(tempDir, "release-notes.md");
     await Bun.write(notesPath, notes);
-    const proc = Bun.spawnSync(
+    runCheckedCommand(
+      ctx,
       [
         "gh",
         "release",
@@ -344,22 +309,9 @@ async function createGitHubRelease({
         notesPath,
         "--generate-notes",
       ],
-      {
-        cwd: repoRoot,
-        env: { ...scrubbedEnv, GH_TOKEN: token, GH_REPO: repo },
-        stdout: "pipe",
-        stderr: "pipe",
-      },
+      `gh release create for v${version}`,
     );
-    if (proc.exitCode !== 0) {
-      const detail = proc.stderr.toString().trim() || proc.stdout.toString().trim();
-      throw new Error(
-        `gh release create for v${version} failed: ${detail || `exit ${proc.exitCode}`}`,
-      );
-    }
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  });
 }
 
 /**
@@ -376,26 +328,21 @@ async function containerImageExists({
   readonly image: string;
   readonly tag: string;
   readonly actor?: string;
-  readonly token?: string;
+  readonly token: string;
   readonly registryUrl?: string;
 }): Promise<boolean> {
-  const normalized = image.trim().replace(/\/+$/, "");
-  const slashIndex = normalized.indexOf("/");
-  if (slashIndex <= 0 || slashIndex === normalized.length - 1) {
+  const slashIndex = image.indexOf("/");
+  if (slashIndex <= 0 || slashIndex === image.length - 1) {
     throw new Error(`Invalid container image name "${image}".`);
   }
-  const registryHost = normalized.slice(0, slashIndex).toLowerCase();
-  const repository = normalized.slice(slashIndex + 1).toLowerCase();
+  const registryHost = image.slice(0, slashIndex).toLowerCase();
+  const repository = image.slice(slashIndex + 1).toLowerCase();
   const origin = (registryUrl ?? `https://${registryHost}`).replace(/\/+$/, "");
 
-  const tokenHeaders: Record<string, string> = {};
-  if (token) {
-    const username = actor?.trim() || "x-access-token";
-    tokenHeaders.Authorization = `Basic ${btoa(`${username}:${token}`)}`;
-  }
+  const username = actor?.trim() || "x-access-token";
   const tokenUrl = `${origin}/token?service=${encodeURIComponent(registryHost)}&scope=${encodeURIComponent(`repository:${repository}:pull`)}`;
   const tokenRes = await fetch(tokenUrl, {
-    headers: tokenHeaders,
+    headers: { Authorization: `Basic ${btoa(`${username}:${token}`)}` },
     signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS),
   });
   if (!tokenRes.ok) {
@@ -460,42 +407,36 @@ async function readReleaseNotesFromRepo(repoRoot: string, version: string): Prom
   return extractReleaseNotes(changelog, version);
 }
 
-function computeReleaseMetadata(input: {
+function computeReleaseMetadata({
+  image,
+  sha,
+  releaseVersion,
+  includeEdge,
+  created,
+}: {
   readonly image: string;
   readonly sha: string;
   readonly releaseVersion?: string;
-  readonly includeEdge?: boolean;
+  readonly includeEdge: boolean;
   readonly created: string;
 }): ReleaseMetadata {
-  const image = input.image.trim().replace(/\/+$/, "");
-  if (!image) {
-    throw new Error("Container image name must be non-empty.");
-  }
-  assertNoNewlines(image, "Container image name");
-  assertNoNewlines(input.created, "Release created timestamp");
-
-  const sha = normalizeSha(input.sha, "git commit SHA");
   const shortSha = sha.slice(0, 7);
+  const tags: string[] = includeEdge
+    ? [`${image}:edge`, `${image}:sha-${shortSha}`]
+    : [`${image}:sha-${shortSha}`];
 
-  const tags: string[] =
-    input.includeEdge === false
-      ? [`${image}:sha-${shortSha}`]
-      : [`${image}:edge`, `${image}:sha-${shortSha}`];
-
-  const rawVersion = input.releaseVersion?.trim() ?? "";
-  if (!rawVersion) {
+  if (releaseVersion === undefined) {
     return {
       published: false,
       sha,
       shortSha,
       version: `edge-${shortSha}`,
-      created: input.created,
+      created,
       tags,
     };
   }
 
-  const { major, minor, patch, prerelease } = validateReleaseVersion(rawVersion);
-
+  const { major, minor, patch, prerelease } = validateReleaseVersion(releaseVersion);
   if (prerelease) {
     const preVersion = `${major}.${minor}.${patch}-${prerelease}`;
     tags.push(`${image}:${preVersion}`);
@@ -504,20 +445,19 @@ function computeReleaseMetadata(input: {
       sha,
       shortSha,
       version: preVersion,
-      created: input.created,
+      created,
       tags,
     };
   }
 
   const stableVersion = `${major}.${minor}.${patch}`;
   tags.push(`${image}:${stableVersion}`, `${image}:${major}.${minor}`, `${image}:latest`);
-
   return {
     published: true,
     sha,
     shortSha,
     version: stableVersion,
-    created: input.created,
+    created,
     tags,
   };
 }
@@ -533,29 +473,38 @@ export async function runRelease(options: RunReleaseOptions): Promise<ReleaseRun
   assertNoNewlines(created, "Release created timestamp");
 
   const scrubbedEnv = scrubGitHubTokens(options.env);
+  const localCtx: SubprocessContext = { repoRoot: options.repoRoot, env: scrubbedEnv };
+  const readHeadSha = () => normalizeSha(runGit(localCtx, ["rev-parse", "HEAD"]), "git commit SHA");
+  const edgeOnlyResult = (sha: string): ReleaseRunResult => ({
+    outcome: "edge-only",
+    metadata: computeReleaseMetadata({ image, sha, includeEdge: true, created }),
+    createdRelease: false,
+  });
+
   const changesets: ReleaseChangesetsAdapter = options.changesets ?? {
-    hasPending: () => checkPendingChangesets(options.repoRoot, scrubbedEnv),
-    versionPackages: () => runVersionPackages(options.repoRoot, scrubbedEnv),
+    hasPending: () => checkPendingChangesets(localCtx),
+    versionPackages: () => runVersionPackages(localCtx),
+  };
+  const githubCtx = () => {
+    const repo = requireConfig(options.githubRepo, "GH_REPO");
+    const token = requireConfig(options.githubToken, "GH_TOKEN");
+    return {
+      repo,
+      ctx: {
+        repoRoot: options.repoRoot,
+        env: { ...scrubbedEnv, GH_TOKEN: token, GH_REPO: repo },
+      },
+    };
   };
   const github: ReleaseGitHubAdapter = options.github ?? {
-    hasRelease: async (version) =>
-      githubReleaseExists({
-        repoRoot: options.repoRoot,
-        repo: requireConfig(options.githubRepo, "GH_REPO"),
-        version,
-        token: requireConfig(options.githubToken, "GH_TOKEN"),
-        scrubbedEnv,
-      }),
-    createRelease: ({ version, targetSha, notes }) =>
-      createGitHubRelease({
-        repoRoot: options.repoRoot,
-        repo: requireConfig(options.githubRepo, "GH_REPO"),
-        token: requireConfig(options.githubToken, "GH_TOKEN"),
-        scrubbedEnv,
-        version,
-        targetSha,
-        notes,
-      }),
+    hasRelease: async (version) => {
+      const { ctx, repo } = githubCtx();
+      return githubReleaseExists(ctx, repo, version);
+    },
+    createRelease: ({ version, targetSha, notes }) => {
+      const { ctx, repo } = githubCtx();
+      return createGitHubRelease(ctx, { repo, version, targetSha, notes });
+    },
   };
   const registry: ReleaseRegistryAdapter = options.registry ?? {
     hasImage: (tag) =>
@@ -582,11 +531,8 @@ export async function runRelease(options: RunReleaseOptions): Promise<ReleaseRun
       notes = await readReleaseNotesFromRepo(options.repoRoot, afterVersion);
     }
 
-    const changed = commitAndPushRelease(options.repoRoot, scrubbedEnv);
-    const headSha = normalizeSha(
-      runGit(options.repoRoot, scrubbedEnv, ["rev-parse", "HEAD"]),
-      "git commit SHA",
-    );
+    const changed = commitAndPushRelease(localCtx);
+    const headSha = readHeadSha();
 
     if (changed && bumped && notes !== undefined) {
       const metadata = computeReleaseMetadata({
@@ -596,111 +542,51 @@ export async function runRelease(options: RunReleaseOptions): Promise<ReleaseRun
         includeEdge: true,
         created,
       });
-      await github.createRelease({
-        version: afterVersion,
-        targetSha: headSha,
-        notes,
-      });
-      return {
-        outcome: "fresh-release",
-        metadata,
-        createdRelease: true,
-      };
+      await github.createRelease({ version: afterVersion, targetSha: headSha, notes });
+      return { outcome: "fresh-release", metadata, createdRelease: true };
     }
 
-    const metadata = computeReleaseMetadata({
-      image,
-      sha: headSha,
-      releaseVersion: "",
-      includeEdge: true,
-      created,
-    });
-    return {
-      outcome: "edge-only",
-      metadata,
-      createdRelease: false,
-    };
+    return edgeOnlyResult(headSha);
   }
 
-  const headSha = normalizeSha(
-    runGit(options.repoRoot, scrubbedEnv, ["rev-parse", "HEAD"]),
-    "git commit SHA",
-  );
-
+  const headSha = readHeadSha();
   if (beforeVersion === "0.0.0") {
-    const metadata = computeReleaseMetadata({
-      image,
-      sha: headSha,
-      releaseVersion: "",
-      includeEdge: true,
-      created,
-    });
-    return {
-      outcome: "edge-only",
-      metadata,
-      createdRelease: false,
-    };
+    return edgeOnlyResult(headSha);
   }
 
   const releaseExists = await github.hasRelease(beforeVersion);
-  if (releaseExists) {
-    const imageExists = await registry.hasImage(beforeVersion);
-    if (imageExists) {
-      const metadata = computeReleaseMetadata({
-        image,
-        sha: headSha,
-        releaseVersion: "",
-        includeEdge: true,
-        created,
-      });
-      return {
-        outcome: "edge-only",
-        metadata,
-        createdRelease: false,
-      };
-    }
+  if (releaseExists && (await registry.hasImage(beforeVersion))) {
+    return edgeOnlyResult(headSha);
+  }
 
-    const releaseSha = normalizeSha(
-      findVersionCommit(options.repoRoot, scrubbedEnv, beforeVersion),
-      `release commit SHA for version "${beforeVersion}"`,
-    );
+  const releaseSha = normalizeSha(
+    findVersionCommit(localCtx, beforeVersion),
+    `release commit SHA for version "${beforeVersion}"`,
+  );
+  const includeEdge = releaseSha === headSha;
+
+  if (releaseExists) {
     const metadata = computeReleaseMetadata({
       image,
       sha: releaseSha,
       releaseVersion: beforeVersion,
-      includeEdge: releaseSha === headSha,
+      includeEdge,
       created,
     });
-    return {
-      outcome: "recovered-image",
-      metadata,
-      createdRelease: false,
-    };
+    return { outcome: "recovered-image", metadata, createdRelease: false };
   }
 
-  const releaseSha = normalizeSha(
-    findVersionCommit(options.repoRoot, scrubbedEnv, beforeVersion),
-    `release commit SHA for version "${beforeVersion}"`,
-  );
   validateReleaseVersion(beforeVersion);
   const notes = await readReleaseNotesFromRepo(options.repoRoot, beforeVersion);
   const metadata = computeReleaseMetadata({
     image,
     sha: releaseSha,
     releaseVersion: beforeVersion,
-    includeEdge: releaseSha === headSha,
+    includeEdge,
     created,
   });
-  await github.createRelease({
-    version: beforeVersion,
-    targetSha: releaseSha,
-    notes,
-  });
-  return {
-    outcome: "recovered-release",
-    metadata,
-    createdRelease: true,
-  };
+  await github.createRelease({ version: beforeVersion, targetSha: releaseSha, notes });
+  return { outcome: "recovered-release", metadata, createdRelease: true };
 }
 
 export function formatReleaseOutputs(metadata: ReleaseMetadata): readonly string[] {

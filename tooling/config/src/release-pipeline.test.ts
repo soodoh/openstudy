@@ -1517,7 +1517,6 @@ exit 0
   });
 });
 
-// Keep retained suites temporarily until all slices are complete
 describe("pin-previous-release.ts, as the Release job runs it", () => {
   const SCRIPT = join(REPO_ROOT, "tooling/config/scripts/pin-previous-release.ts");
   const PIN_PATH = "tooling/config/src/container-smoke/previous-release.ts";

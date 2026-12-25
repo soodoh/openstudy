@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { DEFAULT_IMAGE_NAME } from "./release-pipeline";
 
 interface ChangesetsConfigFile {
   readonly baseBranch?: string;
@@ -55,7 +56,7 @@ interface WorkflowDocument {
   readonly jobs?: Record<string, WorkflowJob>;
 }
 
-const EXPECTED_IMAGE = "ghcr.io/soodoh/openstudy";
+const EXPECTED_IMAGE = DEFAULT_IMAGE_NAME;
 const REQUIRED_OCI_LABELS = [
   "org.opencontainers.image.title=",
   "org.opencontainers.image.source=",
@@ -84,11 +85,15 @@ const REQUIRED_RELEASE_OUTPUTS = [
   "created",
 ] as const;
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function matchesGlobPattern(pattern: string, value: string): boolean {
   if (pattern === value) {
     return true;
   }
-  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*");
+  const escaped = escapeRegExp(pattern).replaceAll("\\*", ".*");
   return new RegExp(`^${escaped}$`).test(value);
 }
 
@@ -289,7 +294,7 @@ export async function validateReleaseWorkflow(repoRoot: string): Promise<string[
     }
 
     const releaseStepId = runReleaseStep?.id;
-    const escapedStepId = releaseStepId?.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
+    const escapedStepId = releaseStepId ? escapeRegExp(releaseStepId) : undefined;
     for (const requiredOutput of REQUIRED_RELEASE_OUTPUTS) {
       const outputValue = String(releaseJob.outputs?.[requiredOutput] ?? "");
       if (escapedStepId) {
