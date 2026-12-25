@@ -21,13 +21,16 @@ export function timezoneInputError(timezone: string): string | null {
 
 /**
  * Form state for a User's first time zone choice, preselected from this browser. It starts on UTC,
- * which the server also renders, and stays there when the browser reports no valid time zone.
+ * which the server also renders, and stays there when the browser reports no valid time zone. A
+ * time zone typed into the server-rendered field `fieldId` before hydration is kept.
  */
-export function usePreselectedTimezone() {
+export function usePreselectedTimezone(fieldId: string) {
   const [timezone, setTimezone] = useState(DEFAULT_TIMEZONE);
   useEffect(() => {
-    setTimezone(detectBrowserTimezone() ?? DEFAULT_TIMEZONE);
-  }, []);
+    const field = document.getElementById(fieldId);
+    const typed = field instanceof HTMLInputElement ? field.value : DEFAULT_TIMEZONE;
+    setTimezone(typed === DEFAULT_TIMEZONE ? (detectBrowserTimezone() ?? DEFAULT_TIMEZONE) : typed);
+  }, [fieldId]);
   return [timezone, setTimezone] as const;
 }
 

@@ -1,18 +1,37 @@
 import { Button, TimezoneField, timezoneInputError, usePreselectedTimezone } from "@openstudy/ui";
 import { useRouter } from "@tanstack/react-router";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { createOperationId } from "../lib/operation-id";
+import { formatPageTitle } from "../lib/page-title";
+import { signOutPath } from "../offline/navigation";
+
+const FIELD_ID = "timezone-choice";
 
 /**
  * Stands in for the whole app until a new User has saved a time zone, because every Review keeps
  * the Study Day it was recorded on. It sends the revision it was shown for, so a tab left open
  * cannot replace a choice saved from another tab or device.
  */
-export function TimezoneChoice({ revision }: { readonly revision: number }) {
+export function TimezoneChoice({
+  email,
+  revision,
+}: {
+  readonly email: string;
+  readonly revision: number;
+}) {
   const router = useRouter();
-  const [timezone, setTimezone] = usePreselectedTimezone();
+  const [timezone, setTimezone] = usePreselectedTimezone(FIELD_ID);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // The matched child route still sets the title of the page this one stands in for.
+  useEffect(() => {
+    const replaced = document.title;
+    document.title = formatPageTitle("Choose your time zone");
+    return () => {
+      document.title = replaced;
+    };
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -70,7 +89,7 @@ export function TimezoneChoice({ revision }: { readonly revision: number }) {
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <TimezoneField
-          id="timezone-choice"
+          id={FIELD_ID}
           value={timezone}
           onChange={(next) => {
             setTimezone(next);
@@ -83,6 +102,13 @@ export function TimezoneChoice({ revision }: { readonly revision: number }) {
           {saving ? "Saving…" : "Continue"}
         </Button>
       </form>
+
+      <p className="text-sm text-muted-foreground">
+        Signed in as <span className="font-medium text-foreground">{email}</span>.{" "}
+        <a href={signOutPath("/app")} className="underline underline-offset-4">
+          Sign out
+        </a>
+      </p>
     </main>
   );
 }

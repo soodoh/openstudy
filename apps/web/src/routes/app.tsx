@@ -212,7 +212,9 @@ function AuthenticatedAppShellFrame({ session }: { readonly session: ActiveSessi
 function AuthenticatedAppLayout() {
   const { session, initialOverview } = Route.useLoaderData();
   if (initialOverview.timezoneAwaitingChoice) {
-    return <TimezoneChoice revision={initialOverview.collection.revision} />;
+    return (
+      <TimezoneChoice email={session.user.email} revision={initialOverview.collection.revision} />
+    );
   }
   return (
     <CollectionProvider initialOverview={initialOverview}>

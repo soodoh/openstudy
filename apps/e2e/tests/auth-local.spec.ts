@@ -114,14 +114,27 @@ test.describe("local invite-only auth E2E", () => {
     const learnerPage = await learnerContext.newPage();
     await learnerPage.goto(inviteUrl);
     await expect(learnerPage.getByRole("heading", { name: "Accept invitation" })).toBeVisible();
+    // The invitation preselects the browser's time zone, and the User can change it.
+    await expect(learnerPage.getByLabel("Timezone (IANA)")).toHaveValue("Asia/Tokyo");
+
+    // On a slow connection, the server-rendered form is filled in before its scripts arrive.
+    const formFilled = Promise.withResolvers<void>();
+    await learnerPage.route("**/assets/*.js", async (route) => {
+      await formFilled.promise;
+      await route.continue();
+    });
+    await learnerPage.goto(inviteUrl, { waitUntil: "commit" });
     await learnerPage.getByLabel("Display name").fill("Invited Learner");
     await learnerPage
       .getByLabel("Password (minimum 12 characters)")
       .fill("learner-e2e-password-123");
     await learnerPage.getByLabel("Confirm password").fill("learner-e2e-password-123");
-    // The invitation preselects the browser's time zone, and the User can change it.
-    await expect(learnerPage.getByLabel("Timezone (IANA)")).toHaveValue("Asia/Tokyo");
     await learnerPage.getByLabel("Timezone (IANA)").fill("Asia/Seoul");
+    formFilled.resolve();
+    // The browser's own time zone list replaces the short server-rendered one after hydration.
+    await expect(learnerPage.locator('option[value="Pacific/Chatham"]')).toBeAttached();
+    await expect(learnerPage.getByLabel("Display name")).toHaveValue("Invited Learner");
+    await expect(learnerPage.getByLabel("Timezone (IANA)")).toHaveValue("Asia/Seoul");
     await learnerPage.getByRole("button", { name: "Set password & sign in" }).click();
 
     await expect(learnerPage).toHaveURL(`${server.origin}/app`);
@@ -198,6 +211,13 @@ test.describe("first local Admin time zone", () => {
     await page.goto(`${server.origin}/app/study`);
     await expect(page.getByRole("heading", { name: "Choose your time zone" })).toBeVisible();
     await expect(page.getByRole("navigation")).toHaveCount(0);
+    await expect(page).toHaveTitle("Choose your time zone · OpenStudy");
+    // Someone signed in as the wrong User can leave without choosing for them.
+    await expect(page.getByText("Signed in as tz@openstudy.test")).toBeVisible();
+    const wrongUser = await signIn("Europe/Paris");
+    await wrongUser.getByRole("link", { name: "Sign out" }).click();
+    await expect(wrongUser).toHaveURL(`${server.origin}/sign-in`);
+    await wrongUser.context().close();
     await expect(choice).toHaveValue("America/Los_Angeles");
     // A second device is left on the same question.
     const otherDevice = await signIn("Asia/Tokyo");
@@ -209,10 +229,12 @@ test.describe("first local Admin time zone", () => {
     await chooseTimezone(page, "UTC");
     await page.goto(`${server.origin}/app`);
     await expect(page.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
+    await expect(page).toHaveTitle("Decks · OpenStudy");
 
     // The late answer opens the app without replacing the saved choice.
     await otherDevice.getByRole("button", { name: "Continue" }).click();
     await expect(otherDevice.getByRole("heading", { name: "Decks", exact: true })).toBeVisible();
+    await expect(otherDevice).toHaveTitle("Decks · OpenStudy");
     await otherDevice.goto(`${server.origin}/app/settings`);
     await expect(otherDevice.getByLabel("Timezone (IANA)")).toHaveValue("UTC");
 
