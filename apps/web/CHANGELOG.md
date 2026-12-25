@@ -1,5 +1,24 @@
 # openstudy
 
+## 0.3.36
+
+### Patch Changes
+
+- cad46e1: Prevent an underlying modal's deferred initial-focus pass from stealing focus back when another modal or overlay (such as the Command Palette or a nested dialog) opens right after it in the same frame.
+
+## 0.3.35
+
+### Patch Changes
+
+- 3a39510: Restore keyboard focus reliably when closing stacked dialogs (such as **Orphaned Card** confirmations inside the **Edit Note** drawer or **Trash** editor), keep `Tab` focus trapped when all modal buttons disable during saves, and prevent `Escape` from leaking behind busy dialogs or out of study card frames.
+- b3f0427: Restore focus to the TipTap rich text field after confirming an Orphaned Card save (or when that save fails) triggered with `Ctrl+Enter` / `Cmd+Enter`, instead of dropping focus to the document body.
+
+## 0.3.34
+
+### Patch Changes
+
+- 0046586: Recover gracefully when a Collection changes in another tab or device while using Deck Presets, Note Types, or Settings. Instead of failing repeatedly with a raw revision error until reload, each page refreshes its data, keeps unsaved form edits where appropriate, shows errors inside open Create/Delete Deck Preset dialogs, closes stale Orphaned Card confirmation dialogs before displaying the notice, and asks you to try again in plain language.
+
 ## 0.3.33
 
 ### Patch Changes

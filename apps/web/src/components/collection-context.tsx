@@ -1,9 +1,9 @@
 import {
   type CommandPaletteItem,
+  Modal,
   type NoteComposerSubmitPayload,
   type NoteComposerSubmitResult,
   StandardNoteComposer,
-  useModalFocusTrap,
 } from "@openstudy/ui";
 import {
   createContext,
@@ -185,7 +185,6 @@ export function CollectionProvider({
   const [contextualPaletteActions, setContextualPaletteActions] = useState<
     readonly CommandPaletteItem[]
   >([]);
-  const composerDialogRef = useRef<HTMLDivElement | null>(null);
   const lastInitialOverviewRef = useRef(initialOverview);
   const controllerRef = useRef<CollectionOverviewController | null>(null);
   if (!controllerRef.current) {
@@ -239,13 +238,6 @@ export function CollectionProvider({
     },
     [controller],
   );
-
-  useModalFocusTrap({
-    open: composerOpen,
-    containerRef: composerDialogRef,
-    onClose: () => setComposerOpen(false),
-    yieldToAlertDialog: true,
-  });
 
   const handleCreateNote = useCallback(
     async (payload: NoteComposerSubmitPayload): Promise<NoteComposerSubmitResult> => {
@@ -325,55 +317,45 @@ export function CollectionProvider({
     <CollectionContext.Provider value={value}>
       {children}
 
-      {composerOpen ? (
-        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-3 sm:p-6">
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label="Close Add Note backdrop"
-            onClick={() => setComposerOpen(false)}
-            className="fixed inset-0 bg-black/50"
-          />
-          <div
-            ref={composerDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Add Note"
-            className="relative z-10 my-4 w-full max-w-5xl rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-2xl sm:p-6"
-          >
-            {loadingOverview ? (
-              <p className="py-10 text-center text-sm text-muted-foreground">
-                Loading your Collection...
-              </p>
-            ) : composerLoadError ? (
-              <div role="alert" className="space-y-3 py-4 text-sm text-destructive-text">
-                <p>{composerLoadError}</p>
-                <button
-                  type="button"
-                  onClick={() => setComposerOpen(false)}
-                  className="rounded-md border border-input bg-background px-3 py-1.5 text-foreground"
-                >
-                  Close
-                </button>
-              </div>
-            ) : overview ? (
-              <StandardNoteComposer
-                noteTypes={overview.noteTypes}
-                decks={deckOptions}
-                existingTags={overview.tags}
-                initialDeckId={composerDeckId ?? overview.defaultDeckId}
-                initialNoteTypeId={composerNoteTypeId}
-                customFieldEditors={NOTE_EDITOR_CUSTOM_FIELD_EDITORS}
-                onCheckDuplicate={checkCollectionNoteDuplicateApi}
-                onUploadMedia={uploadCollectionMediaFile}
-                onResolveMediaUrls={resolveCollectionMediaUrls}
-                onSubmit={handleCreateNote}
-                onClose={() => setComposerOpen(false)}
-              />
-            ) : null}
+      <Modal
+        open={composerOpen}
+        onClose={() => setComposerOpen(false)}
+        placement="top"
+        ariaLabel="Add Note"
+        backdropLabel="Close Add Note backdrop"
+        className="my-4 w-full max-w-5xl rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-2xl sm:p-6"
+      >
+        {loadingOverview ? (
+          <p className="py-10 text-center text-sm text-muted-foreground">
+            Loading your Collection...
+          </p>
+        ) : composerLoadError ? (
+          <div role="alert" className="space-y-3 py-4 text-sm text-destructive-text">
+            <p>{composerLoadError}</p>
+            <button
+              type="button"
+              onClick={() => setComposerOpen(false)}
+              className="rounded-md border border-input bg-background px-3 py-1.5 text-foreground"
+            >
+              Close
+            </button>
           </div>
-        </div>
-      ) : null}
+        ) : overview ? (
+          <StandardNoteComposer
+            noteTypes={overview.noteTypes}
+            decks={deckOptions}
+            existingTags={overview.tags}
+            initialDeckId={composerDeckId ?? overview.defaultDeckId}
+            initialNoteTypeId={composerNoteTypeId}
+            customFieldEditors={NOTE_EDITOR_CUSTOM_FIELD_EDITORS}
+            onCheckDuplicate={checkCollectionNoteDuplicateApi}
+            onUploadMedia={uploadCollectionMediaFile}
+            onResolveMediaUrls={resolveCollectionMediaUrls}
+            onSubmit={handleCreateNote}
+            onClose={() => setComposerOpen(false)}
+          />
+        ) : null}
+      </Modal>
     </CollectionContext.Provider>
   );
 }

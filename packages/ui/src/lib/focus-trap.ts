@@ -44,6 +44,7 @@ export interface ModalFocusStackEntry {
   readonly tryDismissOnEscape: () => boolean;
   readonly restoreFocus?: boolean;
   readonly previouslyFocused?: ModalFocusTarget | null;
+  readonly fallbackFocus?: () => void;
 }
 
 export interface ModalFocusStackOptions {
@@ -78,9 +79,27 @@ function defaultScheduleMicrotask(callback: () => void): void {
   queueMicrotask(callback);
 }
 
+function focusContainer(container: HTMLElement): void {
+  if (!container.hasAttribute("tabindex")) {
+    container.setAttribute("tabindex", "-1");
+  }
+  container.focus();
+}
+
+function focusLatestConnectedTarget(candidates: readonly ModalFocusTarget[]): boolean {
+  for (let i = candidates.length - 1; i >= 0; i -= 1) {
+    const target = candidates[i];
+    if (target?.isConnected) {
+      target.focus();
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Tracks active modal dialogs, orders Escape/Tab dispatch to the topmost modal, and coordinates
- * single-frame focus restoration before notifying empty-stack subscribers.
+ * nested microtask focus restoration and empty-stack single-frame restoration.
  */
 export function createModalFocusStack(options?: ModalFocusStackOptions): ModalFocusStack {
   const scheduleFrame = options?.scheduleFrame ?? defaultScheduleFrame;
@@ -92,7 +111,8 @@ export function createModalFocusStack(options?: ModalFocusStackOptions): ModalFo
   const pendingRestoreTargets: ModalFocusTarget[] = [];
   let emptyFrameId: number | null = null;
   let emptyFrameSeq = 0;
-  let staleFlushScheduled = false;
+  let nestedFlushScheduled = false;
+  let shouldRestoreWhileOpen = false;
 
   const cancelPendingEmptyFrame = () => {
     if (emptyFrameId !== null) {
@@ -102,15 +122,24 @@ export function createModalFocusStack(options?: ModalFocusStackOptions): ModalFo
     emptyFrameSeq += 1;
   };
 
-  const scheduleStaleFlush = () => {
-    if (staleFlushScheduled) {
+  const scheduleNestedFlush = () => {
+    if (nestedFlushScheduled) {
       return;
     }
-    staleFlushScheduled = true;
+    nestedFlushScheduled = true;
     scheduleMicrotask(() => {
-      staleFlushScheduled = false;
-      if (entries.length > 0) {
-        pendingRestoreTargets.length = 0;
+      nestedFlushScheduled = false;
+      if (entries.length === 0) {
+        return;
+      }
+      const shouldRestore = shouldRestoreWhileOpen;
+      shouldRestoreWhileOpen = false;
+      const candidates = pendingRestoreTargets.splice(0, pendingRestoreTargets.length);
+      if (!shouldRestore) {
+        return;
+      }
+      if (!focusLatestConnectedTarget(candidates)) {
+        entries[entries.length - 1]?.fallbackFocus?.();
       }
     });
   };
@@ -128,13 +157,7 @@ export function createModalFocusStack(options?: ModalFocusStackOptions): ModalFo
         return;
       }
       const candidates = pendingRestoreTargets.splice(0, pendingRestoreTargets.length);
-      for (let i = candidates.length - 1; i >= 0; i -= 1) {
-        const target = candidates[i];
-        if (target?.isConnected) {
-          target.focus();
-          break;
-        }
-      }
+      focusLatestConnectedTarget(candidates);
       if (entries.length > 0) {
         return;
       }
@@ -154,6 +177,7 @@ export function createModalFocusStack(options?: ModalFocusStackOptions): ModalFo
     push(entry) {
       cancelPendingEmptyFrame();
       pendingRestoreTargets.length = 0;
+      shouldRestoreWhileOpen = false;
       entries.push(entry);
     },
     remove(token) {
@@ -161,14 +185,21 @@ export function createModalFocusStack(options?: ModalFocusStackOptions): ModalFo
       if (idx === -1) {
         return false;
       }
+      const wasTopmost = idx === entries.length - 1;
       const [removed] = entries.splice(idx, 1);
       if (removed && removed.restoreFocus !== false && removed.previouslyFocused) {
         pendingRestoreTargets.push(removed.previouslyFocused);
       }
       if (entries.length === 0) {
+        shouldRestoreWhileOpen = false;
         scheduleEmptyFrame();
-      } else if (pendingRestoreTargets.length > 0) {
-        scheduleStaleFlush();
+      } else {
+        if (wasTopmost && removed?.restoreFocus !== false) {
+          shouldRestoreWhileOpen = true;
+        }
+        if (shouldRestoreWhileOpen || pendingRestoreTargets.length > 0) {
+          scheduleNestedFlush();
+        }
       }
       return true;
     },
@@ -222,62 +253,88 @@ export interface UseModalFocusTrapOptions {
   readonly open: boolean;
   readonly containerRef: RefObject<HTMLElement | null>;
   readonly initialFocusRef?: RefObject<HTMLElement | null>;
+  readonly returnFocusRef?: RefObject<HTMLElement | null>;
   readonly onClose?: () => void;
+  readonly dismissible?: boolean;
   readonly closeOnEscape?: boolean;
-  /** Set `true` on outer dialogs that should yield Escape to nested `[role="alertdialog"]`. */
-  readonly yieldToAlertDialog?: boolean;
   readonly restoreFocus?: boolean;
 }
 
 /**
  * WCAG 2.1 AA modal focus trap & focus restoration hook.
  * Saves the previously focused element on open, traps `Tab` / `Shift+Tab` inside `containerRef`,
- * dismisses the topmost modal on `Escape`, and restores focus cleanly when closed.
+ * absorbs and optionally dismisses the topmost modal on `Escape`, and restores focus cleanly when closed.
  */
 export function useModalFocusTrap({
   open,
   containerRef,
   initialFocusRef,
+  returnFocusRef,
   onClose,
+  dismissible = true,
   closeOnEscape = true,
-  yieldToAlertDialog = true,
   restoreFocus = true,
 }: UseModalFocusTrapOptions): void {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
+  const dismissibleRef = useRef(dismissible);
+  dismissibleRef.current = dismissible;
+
+  const closeOnEscapeRef = useRef(closeOnEscape);
+  closeOnEscapeRef.current = closeOnEscape;
+
+  const returnFocusRefRef = useRef(returnFocusRef);
+  returnFocusRefRef.current = returnFocusRef;
+
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+
   useIsomorphicLayoutEffect(() => {
     if (!open || typeof document === "undefined") {
+      previouslyFocusedRef.current = null;
       return;
     }
 
     const token = Symbol("modal-focus-trap");
     const tryDismissOnEscape = (): boolean => {
-      if (!closeOnEscape || !onCloseRef.current) {
+      if (!dismissibleRef.current || !closeOnEscapeRef.current || !onCloseRef.current) {
         return false;
-      }
-      const container = containerRef.current;
-      if (yieldToAlertDialog && container) {
-        const alertDialog = document.querySelector('[role="alertdialog"]');
-        if (alertDialog && !alertDialog.contains(container)) {
-          return false;
-        }
       }
       onCloseRef.current();
       return true;
     };
 
-    const previouslyFocused =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const containerOnOpen = containerRef.current;
+    const rawTarget =
+      returnFocusRefRef.current?.current ??
+      (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    if (
+      rawTarget &&
+      rawTarget !== document.body &&
+      rawTarget !== document.documentElement &&
+      !containerOnOpen?.contains(rawTarget)
+    ) {
+      previouslyFocusedRef.current = rawTarget;
+    }
 
     activeModalStack.push({
       token,
       tryDismissOnEscape,
       restoreFocus,
-      previouslyFocused,
+      previouslyFocused: previouslyFocusedRef.current,
+      fallbackFocus: () => {
+        const container = containerRef.current;
+        if (container?.isConnected) {
+          focusContainer(container);
+        }
+      },
     });
 
     const focusInitialTarget = () => {
+      // Only the topmost active modal may claim initial focus on the deferred rAF pass.
+      if (!activeModalStack.isTopmost(token)) {
+        return;
+      }
       const container = containerRef.current;
       if (!container) {
         return;
@@ -286,18 +343,21 @@ export function useModalFocusTrap({
         initialFocusRef.current.focus();
         return;
       }
-      // If something inside the modal already received focus (e.g. autoFocus input), keep it
-      if (document.activeElement && container.contains(document.activeElement)) {
+      // If a control inside the modal already received focus (e.g. autoFocus input), keep it.
+      // Do not skip when focus is on the container fallback itself so async-mounted controls
+      // still take focus on the rAF pass.
+      if (
+        document.activeElement &&
+        document.activeElement !== container &&
+        container.contains(document.activeElement)
+      ) {
         return;
       }
       const focusables = getFocusableElements(container);
       if (focusables[0]) {
         focusables[0].focus();
       } else {
-        if (!container.hasAttribute("tabindex")) {
-          container.setAttribute("tabindex", "-1");
-        }
-        container.focus();
+        focusContainer(container);
       }
     };
 
@@ -316,11 +376,10 @@ export function useModalFocusTrap({
         return;
       }
 
-      if (event.key === "Escape" && closeOnEscape) {
-        if (tryDismissOnEscape()) {
-          event.preventDefault();
-          event.stopPropagation();
-        }
+      if (event.key === "Escape") {
+        tryDismissOnEscape();
+        event.preventDefault();
+        event.stopPropagation();
         return;
       }
 
@@ -331,7 +390,7 @@ export function useModalFocusTrap({
       const focusables = getFocusableElements(container);
       if (focusables.length === 0) {
         event.preventDefault();
-        container.focus();
+        focusContainer(container);
         return;
       }
 
@@ -366,5 +425,5 @@ export function useModalFocusTrap({
       document.removeEventListener("keydown", handleKeyDown, true);
       activeModalStack.remove(token);
     };
-  }, [open, containerRef, initialFocusRef, closeOnEscape, yieldToAlertDialog, restoreFocus]);
+  }, [open, containerRef, initialFocusRef, restoreFocus]);
 }
