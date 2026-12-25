@@ -197,6 +197,137 @@ test.describe("DeckPresetManager, DeckOverridesDialog & StudyDaySettingsCard", (
     );
   });
 
+  test.describe("StudyDaySettingsCard monotonic Automatic previews", () => {
+    // 2026-06-15 08:00 UTC -> Tokyo is 17:00 (2026-06-15), LA is 01:00 (2026-06-14 at 04:00 rollover, 2026-06-15 at 00:00 rollover)
+    const PINNED_NOW = Date.parse("2026-06-15T08:00:00Z");
+
+    test.use({ timezoneId: "America/Los_Angeles" });
+
+    test("already Automatic on Asia/Tokyo shows waiting copy and preserves Asia/Tokyo on save", async ({
+      mount,
+    }) => {
+      const component = await mount("components/deck-preset-manager/InteractiveStudyDaySettings", {
+        initialPreferences: {
+          timezone: "Asia/Tokyo",
+          timezoneAutomatic: true,
+          dayRolloverHour: 4,
+        },
+        now: PINNED_NOW,
+      });
+
+      await expect(component.getByRole("radio", { name: /Automatic/i })).toBeChecked();
+      await expect(
+        component.getByText(
+          "Zone in use: Asia/Tokyo (waiting for America/Los_Angeles to catch up).",
+        ),
+      ).toBeVisible();
+
+      await component.getByLabel("Next Study Day starts at").selectOption("6");
+      await component.getByRole("button", { name: "Save Study Day settings" }).click();
+      await expect(component.getByTestId("study-day-saved-json")).toHaveText(
+        '{"timezone":"Asia/Tokyo","timezoneAutomatic":true,"dayRolloverHour":6}',
+      );
+    });
+
+    test("Fixed Asia/Tokyo selecting Automatic previews waiting copy and keeps Asia/Tokyo on save", async ({
+      mount,
+    }) => {
+      const component = await mount("components/deck-preset-manager/InteractiveStudyDaySettings", {
+        initialPreferences: {
+          timezone: "Asia/Tokyo",
+          timezoneAutomatic: false,
+          dayRolloverHour: 4,
+        },
+        now: PINNED_NOW,
+      });
+
+      await component.getByRole("radio", { name: /Automatic/i }).check();
+      await expect(
+        component.getByText(
+          "Zone in use: Asia/Tokyo (will switch to America/Los_Angeles once its Study Day catches up).",
+        ),
+      ).toBeVisible();
+
+      await component.getByRole("button", { name: "Save Study Day settings" }).click();
+      await expect(component.getByTestId("study-day-saved-json")).toHaveText(
+        '{"timezone":"Asia/Tokyo","timezoneAutomatic":true,"dayRolloverHour":4}',
+      );
+    });
+
+    test("changing rollover hour to 00:00 switches preview live and applies caught-up zone on save", async ({
+      mount,
+    }) => {
+      const component = await mount("components/deck-preset-manager/InteractiveStudyDaySettings", {
+        initialPreferences: {
+          timezone: "Asia/Tokyo",
+          timezoneAutomatic: false,
+          dayRolloverHour: 4,
+        },
+        now: PINNED_NOW,
+      });
+
+      await component.getByRole("radio", { name: /Automatic/i }).check();
+      await expect(
+        component.getByText(
+          "Zone in use: Asia/Tokyo (will switch to America/Los_Angeles once its Study Day catches up).",
+        ),
+      ).toBeVisible();
+
+      await component.getByLabel("Next Study Day starts at").selectOption("0");
+      await expect(
+        component.getByText("Will switch from Asia/Tokyo to America/Los_Angeles."),
+      ).toBeVisible();
+
+      await component.getByRole("button", { name: "Save Study Day settings" }).click();
+      await expect(component.getByTestId("study-day-saved-json")).toHaveText(
+        '{"timezone":"America/Los_Angeles","timezoneAutomatic":true,"dayRolloverHour":0}',
+      );
+    });
+
+    test("keeps current zone with no waiting copy when browser reports an invalid zone", async ({
+      mount,
+      page,
+    }) => {
+      const initScript = await page.addInitScript(() => {
+        const original = Intl.DateTimeFormat.prototype.resolvedOptions;
+        Intl.DateTimeFormat.prototype.resolvedOptions = function () {
+          return { ...original.call(this), timeZone: "Etc/Unknown" };
+        };
+      });
+
+      try {
+        const component = await mount(
+          "components/deck-preset-manager/InteractiveStudyDaySettings",
+          {
+            initialPreferences: {
+              timezone: "Asia/Tokyo",
+              timezoneAutomatic: false,
+              dayRolloverHour: 4,
+            },
+            now: PINNED_NOW,
+          },
+        );
+
+        await component.getByRole("radio", { name: /Automatic/i }).check();
+        await expect(
+          component.getByText("Follows your device's time zone. Zone in use: Asia/Tokyo."),
+        ).toBeVisible();
+        await expect(component.getByText(/waiting for|will switch/i)).toHaveCount(0);
+
+        await component.getByRole("button", { name: "Save Study Day settings" }).click();
+        await expect(component.getByTestId("study-day-saved-json")).toHaveText(
+          '{"timezone":"Asia/Tokyo","timezoneAutomatic":true,"dayRolloverHour":4}',
+        );
+        await expect(
+          component.getByText("Follows your device's time zone. Zone in use: Asia/Tokyo."),
+        ).toBeVisible();
+        await expect(component.getByText(/waiting for|will switch/i)).toHaveCount(0);
+      } finally {
+        await initScript.dispose();
+      }
+    });
+  });
+
   test("preserves unsaved form edits and shows stale-refresh errors inside the form and dialogs on unchanged preset refreshes (#348)", async ({
     mount,
   }) => {

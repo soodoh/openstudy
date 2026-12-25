@@ -1,22 +1,50 @@
 import type { CollectionPreferences, StudyDay } from "@openstudy/domain";
+import { decideAutomaticTimezoneChange } from "@openstudy/scheduler";
 import { type FormEvent, useEffect, useState } from "react";
 import { Button } from "./button";
 import { detectBrowserTimezone, TimezoneModeField, timezoneInputError } from "./timezone-field";
 
-export interface AutomaticTimezonePreview {
+interface AutomaticTimezonePreview {
   readonly timezone: string;
   /** Present when the detected device zone is waiting for its Study Day to catch up. */
   readonly waitingFor?: string;
 }
 
+function resolveAutomaticTimezonePreview({
+  currentTimezone,
+  detectedTimezone,
+  dayRolloverHour,
+  now,
+}: {
+  readonly currentTimezone: string;
+  readonly detectedTimezone: string | null;
+  readonly dayRolloverHour: number;
+  readonly now?: number;
+}): AutomaticTimezonePreview {
+  const decision = decideAutomaticTimezoneChange(
+    now ?? Date.now(),
+    { timezone: currentTimezone, dayRolloverHour },
+    detectedTimezone,
+  );
+  switch (decision.status) {
+    case "apply":
+      return { timezone: decision.timezone };
+    case "wait":
+      return { timezone: currentTimezone, waitingFor: decision.timezone };
+    case "unchanged":
+    case "invalid":
+      return { timezone: currentTimezone };
+    default: {
+      const exhaustive: never = decision;
+      throw new Error(`Unhandled automatic timezone decision: ${String(exhaustive)}`);
+    }
+  }
+}
+
 export interface StudyDaySettingsCardProps {
   readonly preferences: CollectionPreferences;
   readonly currentStudyDay?: StudyDay;
-  readonly resolveAutomaticTimezone?: (input: {
-    readonly currentTimezone: string;
-    readonly detectedTimezone: string | null;
-    readonly dayRolloverHour: number;
-  }) => AutomaticTimezonePreview;
+  readonly now?: number;
   readonly busy?: boolean;
   readonly statusMessage?: string | null;
   readonly errorMessage?: string | null;
@@ -31,7 +59,7 @@ const ROLLOVER_HOUR_OPTIONS = Array.from({ length: 24 }, (_, hour) => ({
 export function StudyDaySettingsCard({
   preferences,
   currentStudyDay,
-  resolveAutomaticTimezone,
+  now,
   busy = false,
   statusMessage = null,
   errorMessage = null,
@@ -75,17 +103,12 @@ export function StudyDaySettingsCard({
       : preferences.dayRolloverHour;
 
   const previewFor = (detected: string | null, rolloverHour: number): AutomaticTimezonePreview =>
-    resolveAutomaticTimezone
-      ? resolveAutomaticTimezone({
-          currentTimezone: preferences.timezone,
-          detectedTimezone: detected,
-          dayRolloverHour: rolloverHour,
-        })
-      : {
-          timezone: preferences.timezoneAutomatic
-            ? preferences.timezone
-            : (detected ?? preferences.timezone),
-        };
+    resolveAutomaticTimezonePreview({
+      currentTimezone: preferences.timezone,
+      detectedTimezone: detected,
+      dayRolloverHour: rolloverHour,
+      now,
+    });
 
   const automaticPreview = previewFor(detectedTimezone, rolloverHourForPreview);
 

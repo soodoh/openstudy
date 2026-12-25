@@ -256,7 +256,6 @@ export {
   type StandardNoteComposerProps,
 } from "./components/standard-note-composer";
 export {
-  type AutomaticTimezonePreview,
   StudyDaySettingsCard,
   type StudyDaySettingsCardProps,
 } from "./components/study-day-settings-card";

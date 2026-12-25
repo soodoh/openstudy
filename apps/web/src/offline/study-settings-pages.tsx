@@ -13,7 +13,6 @@ import {
   StudyDaySettingsCard,
 } from "@openstudy/ui";
 import { useMemo, useState } from "react";
-import { resolveAutomaticTimezonePreview } from "../lib/automatic-timezone";
 import { enqueuePendingChanges } from "./browser-pending-queue";
 import { planStudySettings } from "./pending-plans";
 import { unavailableMessage } from "./pending-queue";
@@ -102,7 +101,6 @@ export function OfflineStudyDaySettings({ replica, snapshot }: OfflineSettingsPr
       <StudyDaySettingsCard
         preferences={preferences}
         currentStudyDay={getStudyDay(Date.now(), collection)}
-        resolveAutomaticTimezone={resolveAutomaticTimezonePreview}
         busy={busy || !canWrite(replica)}
         statusMessage={status}
         errorMessage={error}

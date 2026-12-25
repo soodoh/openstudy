@@ -53,7 +53,7 @@
     },
     "apps/web": {
       "name": "openstudy",
-      "version": "0.0.0",
+      "version": "0.3.37",
       "dependencies": {
         "@openstudy/anki-interop": "workspace:*",
         "@openstudy/card-runtime": "workspace:*",
@@ -162,6 +162,7 @@
         "@openstudy/anki-interop": "workspace:*",
         "@openstudy/card-runtime": "workspace:*",
         "@openstudy/domain": "workspace:*",
+        "@openstudy/scheduler": "workspace:*",
         "@tiptap/core": "3.35.1",
         "@tiptap/extension-image": "3.35.1",
         "@tiptap/extension-subscript": "3.35.1",
