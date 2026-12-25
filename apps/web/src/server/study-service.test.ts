@@ -1355,6 +1355,272 @@ describe("study-service", () => {
       expect(removedFromFd.ok && removedFromFd.data.card?.cardId).toBe(fdCardA.cardId);
     }
 
+    // Member 4b: Filtered Deck waiting-Card fallbacks (Cram and Reschedule).
+    // 1) Cram Filtered Deck: another tab rates Card C Good, moving it into waiting
+    //    (filteredCramDueAt > now, reps unchanged). Without studyEarly, admittedCardId must
+    //    fall back to the next due Card or waiting_learning instead of keeping C active.
+    const cramWaitDeck = createCollectionDeck(ctx, {
+      id: "deck-cram-wait",
+      name: "Cram Wait Deck",
+      parentDeckId: null,
+    });
+    if (!cramWaitDeck.ok) throw new Error(cramWaitDeck.error);
+    const cramWaitC = await createBasic("Cram Wait C", "Answer", "deck-cram-wait");
+    const cramWaitD = await createBasic("Cram Wait D", "Answer", "deck-cram-wait");
+    expect(
+      executeCollectionCommand(db, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-fd-cram-wait-create",
+        collectionId: seed.collectionId,
+        command: {
+          type: "filtered_deck.create",
+          payload: {
+            id: "fd-cram-wait",
+            name: "FD Cram Wait",
+            filters: [{ search: "deck:deck-cram-wait", limit: 10, order: "order_due" }],
+            reschedule: false,
+            buildNow: false,
+          },
+        },
+      }).ok,
+    ).toBe(true);
+    for (const [cardId, order, opId] of [
+      [cramWaitC.cardId, 0, "op-fd-cram-wait-c"],
+      [cramWaitD.cardId, 1, "op-fd-cram-wait-d"],
+    ] as const) {
+      expect(
+        executeCollectionCommand(db, {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: opId,
+          collectionId: seed.collectionId,
+          command: {
+            type: "card.update_scheduling",
+            payload: {
+              id: cardId,
+              scheduling: {
+                ...createInitialSchedulingState(order),
+                filteredDeckId: "fd-cram-wait",
+                filteredOrder: order,
+              },
+            },
+          },
+        }).ok,
+      ).toBe(true);
+    }
+    expect(
+      (
+        await rateStudyCard(ctx, {
+          filteredDeckId: "fd-cram-wait",
+          cardId: cramWaitC.cardId,
+          rating: 3,
+          durationMs: 1_000,
+          now: BASE_NOW,
+        })
+      ).ok,
+    ).toBe(true);
+    const cramWaitCAfter = loadCardStudyDetail(db, seed.collectionId, cramWaitC.cardId)?.card
+      .scheduling;
+    expect(cramWaitCAfter?.filteredDeckId).toBe("fd-cram-wait");
+    expect(cramWaitCAfter?.reps).toBe(0);
+    expect(cramWaitCAfter?.filteredCramDueAt).toBeGreaterThan(BASE_NOW + 1_000);
+    const cramWaitingFallback = await getStudySession(ctx, {
+      filteredDeckId: "fd-cram-wait",
+      admittedCardId: cramWaitC.cardId,
+      now: BASE_NOW + 1_000,
+    });
+    expect(cramWaitingFallback.ok).toBe(true);
+    if (!cramWaitingFallback.ok) throw new Error(cramWaitingFallback.error);
+    expect(cramWaitingFallback.data.status).toBe("active");
+    expect(cramWaitingFallback.data.card?.cardId).toBe(cramWaitD.cardId);
+
+    const cramWaitingEarly = await getStudySession(ctx, {
+      filteredDeckId: "fd-cram-wait",
+      admittedCardId: cramWaitC.cardId,
+      studyEarly: true,
+      now: BASE_NOW + 1_000,
+    });
+    expect(cramWaitingEarly.ok).toBe(true);
+    if (!cramWaitingEarly.ok) throw new Error(cramWaitingEarly.error);
+    expect(cramWaitingEarly.data.status).toBe("active");
+    expect(cramWaitingEarly.data.card?.cardId).toBe(cramWaitC.cardId);
+
+    expect(
+      (
+        await rateStudyCard(ctx, {
+          filteredDeckId: "fd-cram-wait",
+          cardId: cramWaitD.cardId,
+          rating: 3,
+          durationMs: 1_000,
+          now: BASE_NOW + 2_000,
+        })
+      ).ok,
+    ).toBe(true);
+    const cramAllWaiting = await getStudySession(ctx, {
+      filteredDeckId: "fd-cram-wait",
+      admittedCardId: cramWaitC.cardId,
+      now: BASE_NOW + 3_000,
+    });
+    expect(cramAllWaiting.ok).toBe(true);
+    if (!cramAllWaiting.ok) throw new Error(cramAllWaiting.error);
+    expect(cramAllWaiting.data.status).toBe("waiting_learning");
+    expect(cramAllWaiting.data.card).toBeNull();
+
+    // 2) Reschedule Filtered Deck: another tab rates Card C into an intraday learning step
+    //    longer than learnAheadMinutes (30m > default 20m), moving it into waiting while
+    //    keeping it in filteredDeckId. Without studyEarly, admittedCardId falls back; with
+    //    studyEarly or once C enters learn_ahead, admittedCardId keeps C even when preempted.
+    const reschedWaitDeck = createCollectionDeck(ctx, {
+      id: "deck-resched-wait",
+      name: "Reschedule Wait Deck",
+      parentDeckId: null,
+    });
+    if (!reschedWaitDeck.ok) throw new Error(reschedWaitDeck.error);
+    expect(
+      executeCollectionCommand(db, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-resched-wait-preset",
+        collectionId: seed.collectionId,
+        command: {
+          type: "deck_preset.create",
+          payload: {
+            id: "preset-long-step",
+            name: "Long Step",
+            config: { ...DEFAULT_DECK_PRESET_CONFIG, learningStepsMinutes: [30] },
+          },
+        },
+      }).ok,
+    ).toBe(true);
+    expect(
+      executeCollectionCommand(db, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-resched-wait-assign",
+        collectionId: seed.collectionId,
+        command: {
+          type: "deck.update",
+          payload: { id: "deck-resched-wait", presetId: "preset-long-step" },
+        },
+      }).ok,
+    ).toBe(true);
+    const reschedWaitC = await createBasic("Resched Wait C", "Answer", "deck-resched-wait");
+    const reschedWaitD = await createBasic("Resched Wait D", "Answer", "deck-resched-wait");
+    expect(
+      executeCollectionCommand(db, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-fd-resched-wait-create",
+        collectionId: seed.collectionId,
+        command: {
+          type: "filtered_deck.create",
+          payload: {
+            id: "fd-resched-wait",
+            name: "FD Resched Wait",
+            filters: [{ search: "deck:deck-resched-wait", limit: 10, order: "order_due" }],
+            reschedule: true,
+            buildNow: false,
+          },
+        },
+      }).ok,
+    ).toBe(true);
+    for (const [cardId, order, opId] of [
+      [reschedWaitC.cardId, 0, "op-fd-resched-wait-c"],
+      [reschedWaitD.cardId, 1, "op-fd-resched-wait-d"],
+    ] as const) {
+      expect(
+        executeCollectionCommand(db, {
+          schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+          operationId: opId,
+          collectionId: seed.collectionId,
+          command: {
+            type: "card.update_scheduling",
+            payload: {
+              id: cardId,
+              scheduling: {
+                ...createInitialSchedulingState(order),
+                filteredDeckId: "fd-resched-wait",
+                filteredOrder: order,
+              },
+            },
+          },
+        }).ok,
+      ).toBe(true);
+    }
+    expect(
+      (
+        await rateStudyCard(ctx, {
+          filteredDeckId: "fd-resched-wait",
+          cardId: reschedWaitC.cardId,
+          rating: 1,
+          durationMs: 1_000,
+          now: BASE_NOW,
+        })
+      ).ok,
+    ).toBe(true);
+    const reschedWaitCAfter = loadCardStudyDetail(db, seed.collectionId, reschedWaitC.cardId)?.card
+      .scheduling;
+    expect(reschedWaitCAfter?.filteredDeckId).toBe("fd-resched-wait");
+    expect(reschedWaitCAfter?.state).toBe("learning");
+    expect(reschedWaitCAfter?.dueAt).toBe(BASE_NOW + 30 * 60_000);
+    const reschedWaitingFallback = await getStudySession(ctx, {
+      filteredDeckId: "fd-resched-wait",
+      admittedCardId: reschedWaitC.cardId,
+      now: BASE_NOW + 1_000,
+    });
+    expect(reschedWaitingFallback.ok).toBe(true);
+    if (!reschedWaitingFallback.ok) throw new Error(reschedWaitingFallback.error);
+    expect(reschedWaitingFallback.data.status).toBe("active");
+    expect(reschedWaitingFallback.data.card?.cardId).toBe(reschedWaitD.cardId);
+
+    const reschedWaitingEarly = await getStudySession(ctx, {
+      filteredDeckId: "fd-resched-wait",
+      admittedCardId: reschedWaitC.cardId,
+      studyEarly: true,
+      now: BASE_NOW + 1_000,
+    });
+    expect(reschedWaitingEarly.ok).toBe(true);
+    if (!reschedWaitingEarly.ok) throw new Error(reschedWaitingEarly.error);
+    expect(reschedWaitingEarly.data.status).toBe("active");
+    expect(reschedWaitingEarly.data.card?.cardId).toBe(reschedWaitC.cardId);
+
+    // Once C enters the 20m learn-ahead window (15m left), mainPool D precedes learn_ahead C,
+    // yet admittedCardId preserves learn_ahead C.
+    const reschedLearnAheadUnpinned = await getStudySession(ctx, {
+      filteredDeckId: "fd-resched-wait",
+      now: BASE_NOW + 15 * 60_000,
+    });
+    expect(reschedLearnAheadUnpinned.ok && reschedLearnAheadUnpinned.data.card?.cardId).toBe(
+      reschedWaitD.cardId,
+    );
+    const reschedLearnAheadPinned = await getStudySession(ctx, {
+      filteredDeckId: "fd-resched-wait",
+      admittedCardId: reschedWaitC.cardId,
+      now: BASE_NOW + 15 * 60_000,
+    });
+    expect(reschedLearnAheadPinned.ok && reschedLearnAheadPinned.data.card?.cardId).toBe(
+      reschedWaitC.cardId,
+    );
+
+    // When all Cards in the Reschedule Filtered Deck are waiting, admittedCardId falls back to
+    // waiting_learning instead of forcing C active.
+    expect(
+      (
+        await rateStudyCard(ctx, {
+          filteredDeckId: "fd-resched-wait",
+          cardId: reschedWaitD.cardId,
+          rating: 1,
+          durationMs: 1_000,
+          now: BASE_NOW + 2_000,
+        })
+      ).ok,
+    ).toBe(true);
+    const reschedAllWaiting = await getStudySession(ctx, {
+      filteredDeckId: "fd-resched-wait",
+      admittedCardId: reschedWaitC.cardId,
+      now: BASE_NOW + 3_000,
+    });
+    expect(reschedAllWaiting.ok).toBe(true);
+    if (!reschedAllWaiting.ok) throw new Error(reschedAllWaiting.error);
+    expect(reschedAllWaiting.data.status).toBe("waiting_learning");
+    expect(reschedAllWaiting.data.card).toBeNull();
+
     // Member 5: Daily limit hit by another tab — unpinned session is caught_up, while
     // admittedCardId still selects the eligible Card (matching Rating Admission).
     const capDeck = createCollectionDeck(ctx, {
@@ -1421,6 +1687,7 @@ describe("study-service", () => {
     if (!negDeck.ok) throw new Error(negDeck.error);
     const negDue = await createBasic("Neg due", "Answer", "deck-neg");
     const negFuture = await createBasic("Neg future", "Answer", "deck-neg");
+    const negWaiting = await createBasic("Neg waiting", "Answer", "deck-neg");
     const negSuspended = await createBasic("Neg suspended", "Answer", "deck-neg");
     const negBuried = await createBasic("Neg buried", "Answer", "deck-neg");
     const negTrashed = await createBasic("Neg trashed", "Answer", "deck-neg");
@@ -1437,6 +1704,26 @@ describe("study-service", () => {
               ...createInitialSchedulingState(0),
               state: "review",
               dueDay: "2026-06-20",
+            },
+          },
+        },
+      }).ok,
+    ).toBe(true);
+    expect(
+      executeCollectionCommand(db, {
+        schemaVersion: DOMAIN_COMMAND_SCHEMA_VERSION,
+        operationId: "op-neg-waiting",
+        collectionId: seed.collectionId,
+        command: {
+          type: "card.update_scheduling",
+          payload: {
+            id: negWaiting.cardId,
+            scheduling: {
+              ...createInitialSchedulingState(0),
+              state: "learning",
+              dueAt: BASE_NOW + 45 * 60_000,
+              dueDay: null,
+              stepIndex: 1,
             },
           },
         },
@@ -1475,6 +1762,7 @@ describe("study-service", () => {
 
     for (const ineligibleCardId of [
       negFuture.cardId,
+      negWaiting.cardId,
       negSuspended.cardId,
       negBuried.cardId,
       negTrashed.cardId,
@@ -1489,5 +1777,13 @@ describe("study-service", () => {
       if (!res.ok) throw new Error(res.error);
       expect(res.data.card?.cardId).toBe(negDue.cardId);
     }
+
+    const negWaitingEarly = await getStudySession(ctx, {
+      deckId: "deck-neg",
+      admittedCardId: negWaiting.cardId,
+      studyEarly: true,
+      now: BASE_NOW,
+    });
+    expect(negWaitingEarly.ok && negWaitingEarly.data.card?.cardId).toBe(negWaiting.cardId);
   });
 });

@@ -306,7 +306,10 @@ export async function getStudySession(
       if (preferredInQueue || isEligibleInFilteredDeck(options.preferredCardId)) {
         chosenCardId = options.preferredCardId;
       }
-    } else if (options?.admittedCardId && isEligibleInFilteredDeck(options.admittedCardId)) {
+    } else if (
+      options?.admittedCardId &&
+      fdQueue.items.some((item) => item.cardId === options.admittedCardId)
+    ) {
       chosenCardId = options.admittedCardId;
     }
   } else {
