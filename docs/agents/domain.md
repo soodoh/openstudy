@@ -52,7 +52,7 @@ If your output contradicts an existing ADR, surface it explicitly rather than si
 
 ## Blueprint & ADR index
 
-Use this index during exploration instead of crawling GitHub issues to locate settled v1 design decisions:
+Use this index during exploration instead of crawling GitHub issues to locate settled design decisions:
 
 | Area                                   | Local ADRs                                               | Blueprint issue (`soodoh/openstudy`) |
 | -------------------------------------- | -------------------------------------------------------- | ------------------------------------ |
@@ -68,3 +68,8 @@ Use this index during exploration instead of crawling GitHub issues to locate se
 | Self-Hosting Ops & Cold Restore        | `docs/adr/0008`, `docs/adr/0012`                         | `#16`                                |
 | Statistics & On-Read Analytics         | `docs/adr/0014`                                          | `#17`                                |
 | Core Study UX, Browser & Mobile        | —                                                        | `#19`                                |
+| Post-v1 Card Runtime                   | `docs/adr/0016`                                          | `#376`                               |
+| Post-v1 Scheduling & FSRS Optimization | `docs/adr/0017`                                          | `#377`                               |
+| Post-v1 AI Grading                     | `docs/adr/0018`                                          | `#378`                               |
+| Post-v1 JSON Packs                     | `docs/adr/0019`                                          | `#378`                               |
+| Post-v1 API, CLI & MCP                 | —                                                        | `#375`                               |

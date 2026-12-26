@@ -93,6 +93,10 @@ _Avoid_: Recycle Bin, Archive, Graveyard
 An immutable file (such as an image, audio clip, video, or template font) belonging to one **Collection** that can be referenced by multiple **Notes** or **Note Types**. Its identity is independent of its original filename, which is retained for archive export.
 _Avoid_: Attachment, Blob, Media File
 
+**Pack**:
+A portable, versioned bundle of **Decks**, **Notes**, **Note Types**, and their **Media Assets** that can be imported into a **Collection** repeatedly without duplicating content. It never contains a learner's **Scheduling State**, **Attempts**, or **Reviews**.
+_Avoid_: Bundle, Deck Package, Shared Deck
+
 ### Study & Scheduling
 
 **Scheduling State**:
@@ -102,6 +106,10 @@ _Avoid_: Progress, Card Data
 **Attempt**:
 A single learner interaction with a **Card**—capturing the prompt seed, submitted answer, and any automated grading result—decoupled from spaced-repetition rating.
 _Avoid_: Submission, Trial
+
+**Grading Mode**:
+How an **Attempt** is assessed before the learner chooses a rating: manual, script, AI, or hybrid (script first, AI only when the script can't decide). A **Note Type** declares the modes it supports, and a **Deck** may select among them.
+_Avoid_: Grader, Answer Mode, Scoring Mode
 
 **Review**:
 An immutable, append-only record of a rated or logged spaced-repetition event on a **Card**, optionally linked to an **Attempt**, retained for lifetime statistics even if the **Card** or **Note** is deleted.
