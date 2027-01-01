@@ -60,6 +60,7 @@ describe("exportedNames", () => {
         "export type F = string;",
         "export class G {}",
         "export { h, type I, j as k } from './x';",
+        "type L = number;",
         "export type { L };",
         "export * as ns from './y';",
         "export * from './z';",
@@ -68,7 +69,83 @@ describe("exportedNames", () => {
         "/* export const blocked = 1; */",
       ].join("\n"),
     );
-    expect([...names].sort()).toEqual(["E", "F", "G", "I", "L", "a", "b", "c", "h", "k", "ns"]);
+    expect([...names].sort()).toEqual([
+      "E",
+      "F",
+      "G",
+      "I",
+      "L",
+      "a",
+      "b",
+      "c",
+      "d",
+      "h",
+      "k",
+      "ns",
+    ]);
+  });
+
+  test("ignores /* and // inside string and regex literals before real exports", () => {
+    const names = exportedNames(
+      [
+        'const mime = "audio/*";',
+        "const pattern = /api[/*]foo/;",
+        'const url = "https://example.com";',
+        "export function realAfterGlob() {}",
+        "export const realAfterUrl = 1;",
+        "/* trailing block comment */",
+        "export declare function declared(): void;",
+        "export namespace Ns { export const nested = 1; }",
+        "export abstract class Base {}",
+        "export const enum Kind { A }",
+        'export { realAfterGlob as "kebab-name" };',
+      ].join("\n"),
+    );
+    expect([...names].sort()).toEqual([
+      "Base",
+      "Kind",
+      "Ns",
+      "declared",
+      "kebab-name",
+      "realAfterGlob",
+      "realAfterUrl",
+    ]);
+  });
+
+  test("ignores fake export syntax inside string and template literals", () => {
+    const names = exportedNames(
+      [
+        'const s = "export const fakeString = 1; export { fakeList };";',
+        "const t = `export function fakeTemplate() {} export * as fakeNs from './x';`;",
+        "export const genuine = 1;",
+      ].join("\n"),
+    );
+    expect([...names].sort()).toEqual(["genuine"]);
+  });
+
+  test("extracts bound names from destructured variable exports", () => {
+    const names = exportedNames(
+      [
+        "const obj = { a: 1, b: 2, c: { d: 3 }, extra: 4 };",
+        "const arr = [1, 2, 3];",
+        "export const { a, b: alias, c: { d = 0 }, ...objRest } = obj;",
+        "export const [first, , third = 3, ...rest] = arr;",
+      ].join("\n"),
+    );
+    expect([...names].sort()).toEqual(["a", "alias", "d", "first", "objRest", "rest", "third"]);
+  });
+
+  test("parses JSX exports when given a .tsx file path", () => {
+    const names = exportedNames(
+      [
+        "export function Card({ label }: { label: string }) {",
+        "  return <div>{label}</div>;",
+        "}",
+        "export const badge = <span>new</span>;",
+      ].join("\n"),
+      "component.tsx",
+    );
+    expect([...names].sort()).toEqual(["Card", "badge"]);
   });
 });
 
@@ -78,6 +155,16 @@ describe("checkSharedSeams", () => {
       await check({
         "CODING_STANDARDS.md": standards("Thing: `src/a.ts` (`one`, `two`)"),
         "src/a.ts": "export function one() {}\nexport const two = 1;\n",
+      }),
+    ).toEqual([]);
+  });
+
+  test("parses JSX exports when a cited file ends in .tsx", async () => {
+    expect(
+      await check({
+        "CODING_STANDARDS.md": standards("UI: `src/button.tsx` (`Button`)"),
+        "src/button.tsx":
+          "export function Button() { return <button type='button'>Go</button>; }\n",
       }),
     ).toEqual([]);
   });

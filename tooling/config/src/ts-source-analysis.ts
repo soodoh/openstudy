@@ -34,7 +34,7 @@ const FOCUS_TRAP_MODULE_PATH = "packages/ui/src/lib/focus-trap.ts";
 const FOCUS_TRAP_HOOK_NAME = "useModalFocusTrap";
 const RAW_ARIA_MODAL = /(?<![[-\w])aria-modal(?![-\w])/g;
 
-function parseTsSource(source: string, filePath: string): ParseResult<File> {
+export function parseTsSource(source: string, filePath: string): ParseResult<File> {
   const isTsx = filePath.endsWith(".tsx");
   return parse(source, {
     sourceType: "module",

@@ -1,5 +1,20 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import {
+  isArrayPattern,
+  isAssignmentPattern,
+  isExportNamedDeclaration,
+  isExportNamespaceSpecifier,
+  isExportSpecifier,
+  isIdentifier,
+  isObjectPattern,
+  isObjectProperty,
+  isRestElement,
+  isStringLiteral,
+  isVariableDeclaration,
+  type Node,
+} from "@babel/types";
+import { parseTsSource } from "./ts-source-analysis";
 
 export type SharedSeamViolationKind = "not-exported" | "unresolved-module" | "no-module";
 
@@ -191,37 +206,69 @@ function baseAfter(root: string, token: ModuleToken, resolved: Resolved): Base {
   return token.path.endsWith("/") ? path : dirname(path);
 }
 
-function stripComments(source: string): string {
-  return source.replaceAll(/\/\*[\s\S]*?\*\//g, "").replaceAll(/\/\/.*$/gm, "");
+function collectBoundNames(pattern: Node, names: Set<string>): void {
+  if (isIdentifier(pattern)) {
+    names.add(pattern.name);
+  } else if (isObjectPattern(pattern)) {
+    for (const property of pattern.properties) {
+      if (isRestElement(property)) {
+        collectBoundNames(property.argument, names);
+      } else if (isObjectProperty(property)) {
+        collectBoundNames(property.value, names);
+      }
+    }
+  } else if (isArrayPattern(pattern)) {
+    for (const element of pattern.elements) {
+      if (element) {
+        collectBoundNames(element, names);
+      }
+    }
+  } else if (isRestElement(pattern)) {
+    collectBoundNames(pattern.argument, names);
+  } else if (isAssignmentPattern(pattern)) {
+    collectBoundNames(pattern.left, names);
+  }
 }
 
-const DECLARATION =
-  /\bexport\s+(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\s*\*?|const\s+enum|const|let|var|class|interface|type|enum|namespace)\s+([A-Za-z_$][\w$]*)/g;
-const EXPORT_LIST = /\bexport\s+(?:type\s+)?\{([^}]*)\}/g;
-const NAMESPACE_REEXPORT = /\bexport\s+\*\s+as\s+([A-Za-z_$][\w$]*)/g;
-
 /**
- * Names a module exports itself: declarations, `export { a, b as c }` lists (the name consumers
- * import is the last one) and `export * as ns`. A bare `export * from` is not followed.
+ * Names a module exports itself: top-level declarations, `export { a, b as c }` lists (the name
+ * consumers import is the last one), and `export * as ns`. A bare `export * from` is not followed.
  */
-export function exportedNames(source: string): Set<string> {
-  const code = stripComments(source);
+export function exportedNames(source: string, filePath = "module.ts"): Set<string> {
+  const ast = parseTsSource(source, filePath);
   const names = new Set<string>();
-  for (const match of code.matchAll(DECLARATION)) {
-    names.add(match[1] ?? "");
-  }
-  for (const match of code.matchAll(NAMESPACE_REEXPORT)) {
-    names.add(match[1] ?? "");
-  }
-  for (const [, list = ""] of code.matchAll(EXPORT_LIST)) {
-    for (const item of list.split(",")) {
-      const name = item
-        .trim()
-        .replace(/^type\s+/, "")
-        .split(/\s+as\s+/)
-        .pop();
-      if (name) {
-        names.add(name);
+  for (const statement of ast.program.body) {
+    if (!isExportNamedDeclaration(statement)) {
+      continue;
+    }
+    const { declaration } = statement;
+    if (declaration) {
+      if (isVariableDeclaration(declaration)) {
+        for (const declarator of declaration.declarations) {
+          collectBoundNames(declarator.id, names);
+        }
+      } else if (
+        (declaration.type === "FunctionDeclaration" ||
+          declaration.type === "TSDeclareFunction" ||
+          declaration.type === "ClassDeclaration" ||
+          declaration.type === "TSInterfaceDeclaration" ||
+          declaration.type === "TSTypeAliasDeclaration" ||
+          declaration.type === "TSEnumDeclaration" ||
+          declaration.type === "TSModuleDeclaration") &&
+        declaration.id &&
+        isIdentifier(declaration.id)
+      ) {
+        names.add(declaration.id.name);
+      }
+    }
+    for (const specifier of statement.specifiers) {
+      if (isExportSpecifier(specifier) || isExportNamespaceSpecifier(specifier)) {
+        const exported = specifier.exported;
+        if (isIdentifier(exported)) {
+          names.add(exported.name);
+        } else if (isStringLiteral(exported)) {
+          names.add(exported.value);
+        }
       }
     }
   }
@@ -281,8 +328,9 @@ function* sectionBullets(markdown: string, heading: string, file: string): Gener
  * a module or a plain identifier (dotted access, wildcards, call shapes, routes, header names)
  * are skipped.
  *
- * An export is a word-boundary declaration or export-list entry in a resolved file; `export *`
- * chains are not followed.
+ * An export is a top-level named declaration (including multi-declarator and destructured variable
+ * bindings) or export-list/namespace specifier parsed via `@babel/parser`; `export *` chains are
+ * not followed.
  */
 export function checkSharedSeams(root: string): SharedSeamViolation[] {
   const file = STANDARDS_FILE;
@@ -291,7 +339,7 @@ export function checkSharedSeams(root: string): SharedSeamViolation[] {
   const namesIn = (path: string): Set<string> => {
     let names = exportsOf.get(path);
     if (!names) {
-      names = exportedNames(readFileSync(join(root, path), "utf8"));
+      names = exportedNames(readFileSync(join(root, path), "utf8"), path);
       exportsOf.set(path, names);
     }
     return names;
